@@ -206,7 +206,7 @@ jobs:
             artifacts/${{ needs.release.outputs.docs }}
             artifacts/SHA256SUMS
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7
 
   upload:
     needs: [release, build]

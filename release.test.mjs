@@ -279,6 +279,12 @@ test("served tarballs must come from the credential-free npm registry origin", (
   }
 });
 
+test("the inspected archives outlive any wait before the protected upload job", () => {
+  const handoff = oneStep(/uses: actions\/upload-artifact@[\s\S]*^          name: inspected-release$/m);
+  assert.match(handoff, /^          retention-days: 7$/m);
+  assert.match(handoff, /^          if-no-files-found: error$/m);
+});
+
 test("read-back publishes one pinned consumer release-assets artifact", () => {
   const assets = oneStep(/^          name: release-assets$/m);
   assert.match(assets, /uses: actions\/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4\.6\.2/);
