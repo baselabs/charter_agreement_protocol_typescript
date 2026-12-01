@@ -8,7 +8,7 @@ const REPORT_FORMAT = "charter-agreement-protocol-conformance-report";
 const MAXIMUM_CORPUS_FILES = 64;
 const MAXIMUM_CORPUS_BYTES = 33_554_432;
 // The raw index SHA-256 must also match corpus_source in reference.json.
-export const CERTIFIED_INDEX_SHA256_BASE64URL = "P3HeGj26KfNYWy2LKFTPvjZZhjEU4cafd4Z2agGcc64";
+export const CERTIFIED_INDEX_SHA256_BASE64URL = "b_iYG0IIq1YZwz1MTZ8-f89skt9XXhX02GDOSmGFvH4";
 export const CERTIFIED_REGISTRY_DIGEST = "sha-256:u754joyHGcLCTm1LYV2s6eHauUUdDfJDwwyhbAbxvzc";
 // The fourth certified identity — the specification digest over the spec
 // set — is pinned in priv/release-metadata.json and enforced by the
@@ -1811,7 +1811,8 @@ function projectReceipt(claims: AnyRecord, chain: any, governingDigest: string) 
       roles.has(claims.issuing_party_role) && roles.has(claims.agent_party_role) &&
       deploymentMatched;
 
-    return recognized ? ok({ governingMatch, chainConflict: "none", deploymentMatched: true }) :
+    const chainConflict = chain.topology === "forked" ? "fork_evidenced" : "none";
+    return recognized ? ok({ governingMatch, chainConflict, deploymentMatched: true }) :
       fail("receipt_claims_mismatch");
   }
 
@@ -1821,7 +1822,8 @@ function projectReceipt(claims: AnyRecord, chain: any, governingDigest: string) 
   if (!recognized) return fail("receipt_claims_mismatch");
 
   const acceptedHead = Math.max(0, ...chain.accepted.map((one: any) => one.value.revision_number));
-  const chainConflict = claims.revision_number <= acceptedHead ? "fork_evidenced" : "none";
+  const chainConflict = chain.topology === "forked" || claims.revision_number <= acceptedHead ?
+    "fork_evidenced" : "none";
   return ok({ governingMatch, chainConflict, deploymentMatched: false });
 }
 

@@ -5,6 +5,8 @@ documented here.
 
 ## [Unreleased]
 
+- Report fork evidence for receipts that name accepted revisions.
+
 ## [2.0.0] — 2026-11-27
 
 - Inspect receipts against retained chain artifacts in Node and the browser.

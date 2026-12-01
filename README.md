@@ -60,7 +60,7 @@ with `signing_refused`. An outside descriptor successor returns
 ## Install
 
 ```console
-npm install @charter-agreement-protocol/verifier@^2.0.0
+npm install @charter-agreement-protocol/verifier@^2.0.1
 ```
 
 
@@ -90,8 +90,8 @@ process.exitCode = report.exitStatus; // 0 = all certified cases recomputed and 
 Or from the shell:
 
 ```console
-npx @charter-agreement-protocol/verifier@^2.0.0        # the vendored certified corpus
-npx @charter-agreement-protocol/verifier@^2.0.0 --corpus DIR  # any corpus directory
+npx @charter-agreement-protocol/verifier@^2.0.1        # the vendored certified corpus
+npx @charter-agreement-protocol/verifier@^2.0.1 --corpus DIR  # any corpus directory
 ```
 
 Exit `0` means every case recomputed and agreed with the certified
@@ -282,8 +282,8 @@ changelog. Package versions do not change an artifact's `protocol_revision`.
 ## Conformance reference and development
 
 `reference.json` pins CAP 1.0.0 as the published archive for compatibility
-checks. Verifier 2.0.0 implements CAP 1.1.0. Its corpus has 931 cases in 18 files
-copied from the [canonical Elixir commit](https://github.com/baselabs/charter_agreement_protocol/tree/55cd0662d7fa5d3a4cf7633180ea1fdd08409e28/priv/conformance).
+checks. Verifier 2.0.1 implements CAP 1.3.1. Its corpus has 932 cases in 18 files
+copied from the [canonical Elixir commit](https://github.com/baselabs/charter_agreement_protocol/tree/11f0e80849163e11553b2f5fd4c7ef864b19b700/priv/conformance).
 The verifier checks the SHA-256 of the index and every listed case file.
 Legacy revisions require assent from both parties. One qualifying notice
 can close a legacy charter. Every charter successor needs an accepted predecessor.
@@ -291,13 +291,13 @@ A signed legacy successor of an unsigned genesis can lose governing status
 on replay. Revision 8 requires the revision's acceptance
 quorum, the applicable predecessor quorum, and any required assignment
 assent. Closure requires a termination quorum for the same governing
-revision, reason, and effective instant. See the [core specification](https://github.com/baselabs/charter_agreement_protocol/blob/55cd0662d7fa5d3a4cf7633180ea1fdd08409e28/spec/core.md).
+revision, reason, and effective instant. See the [core specification](https://github.com/baselabs/charter_agreement_protocol/blob/11f0e80849163e11553b2f5fd4c7ef864b19b700/spec/core.md).
 The browser bench can inspect a receipt with its retained artifact set and
 optional grant digest. Its download contains the same JSON evidence that
 `inspectReceipt` returns. The signed segments reconstruct the receipt
 exactly when joined with periods.
 
-Node and the browser bundle run all 931 cases. The browser uses the corpus's
+Node and the browser bundle run all 932 cases. The browser uses the corpus's
 explicit capability-limited outcomes for ML-DSA verification.
 `npm run check:reference` fetches the exact Elixir source commit from
 `reference.json`, compares all vendored files to its Git blobs, and checks

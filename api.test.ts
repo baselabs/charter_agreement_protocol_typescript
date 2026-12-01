@@ -107,6 +107,16 @@ test("verifyReceipt goes green on the certified governing match", () => {
   assert.equal(verified.facts.chain_conflict, "none");
 });
 
+test("verifyReceipt reports a fork for an accepted revision", () => {
+  const receipt = corpusCase("receipt-verify.json", "receipt-accepted-revision-in-fork");
+  const verified = verifyReceipt(receipt.input.compact, receipt.input.chain);
+  assert.ok(verified.ok);
+  assert.equal(verified.facts.chain_conflict, "fork_evidenced");
+  assert.equal(verified.facts.governing_match, "undetermined");
+  assert.equal(verified.facts.deployment_digest_matched, true);
+  assert.equal(verified.facts.outcome, "effect_committed");
+});
+
 // ---------------------------------------------------------------------------
 // Honest-signer refusal surface (R1-R3): set-aware gates over the caller's
 // own verified view, mirroring the reference producers. Fixtures are the
