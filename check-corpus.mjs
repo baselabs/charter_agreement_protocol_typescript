@@ -147,7 +147,13 @@ function check(root) {
     if (hash(bytes) !== entry.sha256_base64url) throw new Error("file hash");
     const file = JSON.parse(bytes, (_key, value, context) =>
       typeof value === "number" && context?.source && /[.eE]/.test(context.source) ? new Number(value) : value);
-    if (canonical(file, true) !== bytes.toString() || !exactKeys(file, ["cases", "format"]) || file.format !== caseFormat || !Array.isArray(file.cases)) throw new Error("case file");
+    if (!exactKeys(file, ["cases", "format"]) || file.format !== caseFormat || !Array.isArray(file.cases)) throw new Error("case file");
+    const compact = canonical(file, true);
+    if (!Buffer.from(compact).equals(bytes)) {
+      const cases = file.cases.length === 0 ? "[]" : `[\n${file.cases.map((one) => canonical(one, true)).join(",\n")}\n]`;
+      const lined = `{"cases":${cases},"format":${canonical(caseFormat)}}\n`;
+      if (bytes.toString().replaceAll("\n", "") !== compact || !Buffer.from(lined).equals(bytes)) throw new Error("case file");
+    }
     if (entry.cases !== file.cases.length) throw new Error("file count");
     allCases.push(...file.cases);
   }

@@ -5,7 +5,7 @@
   "corpus_path": "priv/conformance",
   "verification_semantics": 6,
   "corpus_source": {
-    "commit": "11f0e80849163e11553b2f5fd4c7ef864b19b700",
-    "index_sha256_base64url": "b_iYG0IIq1YZwz1MTZ8-f89skt9XXhX02GDOSmGFvH4"
+    "commit": "391b63a94ae5cf4b32cd52d984a957215b829bfb",
+    "index_sha256_base64url": "iL9QGWztF6ukz1Mr078JhkgNbn8omjpgNDfXKaMVau4"
   }
 }

@@ -283,15 +283,17 @@ changelog. Package versions do not change an artifact's `protocol_revision`.
 
 `reference.json` pins CAP 1.0.0 as the published archive for compatibility
 checks. Verifier 2.0.1 implements CAP 1.3.1. Its corpus has 932 cases in 18 files
-copied from the [canonical Elixir commit](https://github.com/baselabs/charter_agreement_protocol/tree/11f0e80849163e11553b2f5fd4c7ef864b19b700/priv/conformance).
+copied from the [canonical Elixir commit](https://github.com/baselabs/charter_agreement_protocol/tree/391b63a94ae5cf4b32cd52d984a957215b829bfb/priv/conformance).
 The verifier checks the SHA-256 of the index and every listed case file.
+The vendored files put one canonical case per line. The case reader accepts
+that layout and the compact layout used by earlier releases.
 Legacy revisions require assent from both parties. One qualifying notice
 can close a legacy charter. Every charter successor needs an accepted predecessor.
 A signed legacy successor of an unsigned genesis can lose governing status
 on replay. Revision 8 requires the revision's acceptance
 quorum, the applicable predecessor quorum, and any required assignment
 assent. Closure requires a termination quorum for the same governing
-revision, reason, and effective instant. See the [core specification](https://github.com/baselabs/charter_agreement_protocol/blob/11f0e80849163e11553b2f5fd4c7ef864b19b700/spec/core.md).
+revision, reason, and effective instant. See the [core specification](https://github.com/baselabs/charter_agreement_protocol/blob/391b63a94ae5cf4b32cd52d984a957215b829bfb/spec/core.md).
 The browser bench can inspect a receipt with its retained artifact set and
 optional grant digest. Its download contains the same JSON evidence that
 `inspectReceipt` returns. The signed segments reconstruct the receipt

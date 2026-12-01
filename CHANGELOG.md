@@ -5,6 +5,9 @@ documented here.
 
 ## [Unreleased]
 
+- Store one canonical case per line in generated conformance files.
+  Readers also accept the compact layout in earlier releases.
+
 - Report fork evidence for receipts that name accepted revisions.
 
 ## [2.0.0] — 2026-11-27

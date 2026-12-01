@@ -8,7 +8,7 @@ const REPORT_FORMAT = "charter-agreement-protocol-conformance-report";
 const MAXIMUM_CORPUS_FILES = 64;
 const MAXIMUM_CORPUS_BYTES = 33_554_432;
 // The raw index SHA-256 must also match corpus_source in reference.json.
-export const CERTIFIED_INDEX_SHA256_BASE64URL = "b_iYG0IIq1YZwz1MTZ8-f89skt9XXhX02GDOSmGFvH4";
+export const CERTIFIED_INDEX_SHA256_BASE64URL = "iL9QGWztF6ukz1Mr078JhkgNbn8omjpgNDfXKaMVau4";
 export const CERTIFIED_REGISTRY_DIGEST = "sha-256:u754joyHGcLCTm1LYV2s6eHauUUdDfJDwwyhbAbxvzc";
 // The fourth certified identity — the specification digest over the spec
 // set — is pinned in priv/release-metadata.json and enforced by the
@@ -2305,6 +2305,21 @@ function encodeCaseJson(value: CanonicalValue | bigint): string {
   return canonical(value);
 }
 
+export function readCaseFile(bytes: Buffer): any {
+  const text = bytes.toString("utf8");
+  const file = readCaseJson(text);
+  if (!exactKeys(file, ["cases", "format"]) || file.format !== CASE_FORMAT || !Array.isArray(file.cases)) {
+    throw new Error("case file");
+  }
+  const compact = encodeCaseJson(file);
+  if (Buffer.from(compact).equals(bytes)) return file;
+
+  const cases = file.cases.length === 0 ? "[]" : `[\n${file.cases.map(encodeCaseJson).join(",\n")}\n]`;
+  const lined = `{"cases":${cases},"format":${canonical(CASE_FORMAT)}}\n`;
+  if (text.replaceAll("\n", "") !== compact || !Buffer.from(lined).equals(bytes)) throw new Error("case file");
+  return file;
+}
+
 export function loadCorpus(root: string): LoadedCorpus {
   const observedEntries = walk(root);
   if (observedEntries.length === 0 || observedEntries.length > MAXIMUM_CORPUS_FILES ||
@@ -2327,8 +2342,8 @@ export function loadCorpus(root: string): LoadedCorpus {
     const bytes = readFileSync(join(root, entry.path));
     if (bytes.length !== observedSizes.get(entry.path)) throw new Error("case file changed during read");
     if (rawHash(bytes) !== String(entry.sha256_base64url)) throw new Error("file hash");
-    const file = readCaseJson(bytes.toString("utf8"));
-    if (encodeCaseJson(file) !== bytes.toString("utf8") || file.format !== CASE_FORMAT || file.cases.length !== entry.cases) throw new Error("case file");
+    const file = readCaseFile(bytes);
+    if (file.cases.length !== entry.cases) throw new Error("case file");
     cases.push(...file.cases);
   }
   if (cases.length !== index.total_cases || cases.length === 0) throw new Error("case count");

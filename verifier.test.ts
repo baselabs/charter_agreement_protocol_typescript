@@ -10,7 +10,7 @@ import { mkdtempSync, cpSync, readFileSync, writeFileSync, rmSync, mkdirSync, sy
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { canonical, decodeJsonText, jsonProjection, reportFor, selfChecks } from "./core.ts";
+import { canonical, decodeJsonText, jsonProjection, readCaseFile, reportFor, selfChecks } from "./core.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -130,6 +130,23 @@ test("compiled corpus floors match every required class in the certified index",
     const floor = JSON.parse(match[1].replace(/,\s*([}\]])/g, "$1"));
     for (const classes of Object.values(floor)) (classes as string[]).sort();
     assert.deepEqual(floor, expected, file);
+  }
+});
+
+test("case files admit only the two canonical byte layouts", () => {
+  const format = '"format":"charter-agreement-protocol-conformance-cases"';
+  const first = '{"n":2.0,"text":"]},{\\n"}';
+  const second = '{"n":1}';
+  const compact = `{"cases":[${first},${second}],${format}}`;
+  const lined = `{"cases":[\n${first},\n${second}\n],${format}}\n`;
+  const file = readCaseFile(Buffer.from(lined));
+  assert.deepEqual(file, readCaseFile(Buffer.from(compact)));
+  assert.deepEqual(file.cases[0].n, new Number(2));
+  assert.deepEqual(readCaseFile(Buffer.from(`{"cases":[],${format}}\n`)).cases, []);
+
+  for (const malformed of [compact + "\n", lined.trimEnd(), "\n" + lined,
+    lined.replaceAll("\n", "\r\n"), lined.replace('"n":', '"n": '), lined.replace(",\n", ",")]) {
+    assert.throws(() => readCaseFile(Buffer.from(malformed)), /case file/);
   }
 });
 
