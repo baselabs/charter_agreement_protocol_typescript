@@ -114,7 +114,7 @@ test("verifyReceipt reports a fork for an accepted revision", () => {
   assert.equal(verified.facts.chain_conflict, "fork_evidenced");
   assert.equal(verified.facts.governing_match, "undetermined");
   assert.equal(verified.facts.deployment_digest_matched, true);
-  assert.equal(verified.facts.outcome, "effect_committed");
+  assert.equal(verified.facts.claims.outcome, "effect_committed");
 });
 
 // ---------------------------------------------------------------------------
