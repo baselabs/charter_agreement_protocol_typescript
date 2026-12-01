@@ -218,6 +218,8 @@ jobs:
       contents: read
       id-token: write
       attestations: write
+    outputs:
+      publication: ${{ steps.outcome.outputs.publication }}
     steps:
       - name: Set up Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -249,10 +251,30 @@ jobs:
           ARCHIVE_NAME: ${{ needs.release.outputs.archive }}
           DIST_TAG: ${{ needs.release.outputs.dist_tag }}
         run: npm stage publish "./artifacts/$ARCHIVE_NAME" --tag "$DIST_TAG" --provenance --ignore-scripts --access public --registry=https://registry.npmjs.org/
+      - name: Record the publication outcome
+        id: outcome
+        env:
+          STATE: ${{ needs.build.outputs.state }}
+          RELEASE_NAME: ${{ needs.release.outputs.name }}
+          RELEASE_VERSION: ${{ needs.release.outputs.version }}
+          ARCHIVE_NAME: ${{ needs.release.outputs.archive }}
+        run: |
+          case "$STATE" in
+            upload) publication=staged ;;
+            served) publication=served ;;
+            *) echo "::error::Unknown registry state: $STATE"; exit 1 ;;
+          esac
+          printf 'publication=%s\n' "$publication" >> "$GITHUB_OUTPUT"
+          if [ "$publication" = staged ]; then
+            integrity="sha512-$(openssl dgst -sha512 -binary "./artifacts/$ARCHIVE_NAME" | base64 -w 0)"
+            message="$RELEASE_NAME@$RELEASE_VERSION is staged with integrity $integrity and awaits the owner's approval on npmjs.com. After approval, dispatch publish.yml again with the same release_commit to read back the served archive and export the release assets."
+            echo "::notice title=Staged for approval::$message"
+            printf '### Staged for approval\n\n%s\n' "$message" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   read-back:
     needs: [release, build, upload]
-    if: contains(fromJSON('["corepay","palermo-git"]'), github.actor) && contains(fromJSON('["corepay","palermo-git"]'), github.triggering_actor)
+    if: contains(fromJSON('["corepay","palermo-git"]'), github.actor) && contains(fromJSON('["corepay","palermo-git"]'), github.triggering_actor) && needs.upload.outputs.publication == 'served'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

@@ -351,6 +351,12 @@ missing bytes with
 The package becomes public only after the owner approves the staged release
 on npmjs.com with 2FA.
 
+A run that stages the archive succeeds with the upload job's `publication`
+output set to `staged` and a notice naming the staged archive's sha512
+integrity. Read-back is skipped and no release assets are exported. A run
+whose version is already served sets `publication` to `served` and reads back.
+A failed stage request fails the upload job.
+
 A held release is finished by dispatching `publish.yml` again with the same
 `release_commit` after approval. It stages only what is missing, skips an identical
 served version, and refuses differing bytes or a retired version. npm's OIDC

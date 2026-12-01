@@ -356,6 +356,25 @@ test("the exact archive is planned after inspection, staged only for upload, the
   assert.ok(steps.indexOf(stage) < steps.indexOf(served));
 });
 
+test("a staged release ends with a distinct outcome and reads back only served bytes", () => {
+  const stage = oneStep(/run: npm stage publish /);
+  const outcome = oneStep(/^      - name: Record the publication outcome$/m);
+  assert.match(jobs.upload, /^    outputs:\n      publication: \$\{\{ steps\.outcome\.outputs\.publication \}\}$/m);
+  assert.match(outcome, /^        id: outcome$/m);
+  assert.doesNotMatch(outcome, /^        if:/m);
+  assert.ok(outcome.includes("STATE: ${{ needs.build.outputs.state }}"));
+  assert.ok(outcome.includes("upload) publication=staged ;;"));
+  assert.ok(outcome.includes("served) publication=served ;;"));
+  assert.ok(outcome.includes('*) echo "::error::Unknown registry state: $STATE"; exit 1 ;;'));
+  assert.ok(outcome.includes("printf 'publication=%s\\n' \"$publication\" >> \"$GITHUB_OUTPUT\""));
+  assert.ok(outcome.includes('openssl dgst -sha512 -binary "./artifacts/$ARCHIVE_NAME" | base64 -w 0'));
+  assert.match(outcome, /::notice title=Staged for approval::\$message/);
+  assert.match(outcome, />> "\$GITHUB_STEP_SUMMARY"/);
+  assert.equal(jobSteps(jobs.upload).at(-1), outcome);
+  assert.ok(steps.indexOf(stage) < steps.indexOf(outcome));
+  assert.match(jobs["read-back"], /^    if: [^\n]* && needs\.upload\.outputs\.publication == 'served'$/m);
+});
+
 test("qualification guards the release checkout and workflow-owned scripts", () => {
   assert.match(workflow, /workflow_dispatch:\n    inputs:\n      release_commit:\n        description: [^\n]+\n        required: true\n        type: string\n/);
   const guard = jobs.release;
