@@ -3,8 +3,8 @@
   "version": "1.0.0",
   "archive_sha256": "77a70e80b7f9a71b7e84928a65ad92f984a746cc96d8700f97d436b3dfca5f21",
   "corpus_path": "priv/conformance",
-  "verification_semantics": 6,
   "corpus_source": {
+    "verification_semantics": 8,
     "commit": "391b63a94ae5cf4b32cd52d984a957215b829bfb",
     "index_sha256_base64url": "iL9QGWztF6ukz1Mr078JhkgNbn8omjpgNDfXKaMVau4"
   }

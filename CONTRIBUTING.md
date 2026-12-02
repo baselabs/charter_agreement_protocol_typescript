@@ -35,19 +35,19 @@ and checks installed declarations. It writes the inspected archive to
 1. Use a certified commit of the canonical Elixir source. Copy its
    `priv/conformance` index and listed case files to `conformance/`
    byte-for-byte. Keep the directory in sync with the certified index.
-2. Record the source commit and the base64url-encoded SHA-256 of the raw
-   index in [`reference.json`](reference.json). Update
-   `CERTIFIED_INDEX_SHA256_BASE64URL` and `CERTIFIED_REGISTRY_DIGEST`
-   in [`core.ts`](core.ts) to match the certified index. Keep the published
-   archive fields aligned with the baseline used for compatibility checks.
-3. Update the case and file count in [Conformance evidence](docs/topics/conformance-evidence.md#certified-corpus).
-   In the qualification environment, use `npm run check:reference` to
-   compare the vendored files to the pinned source's Git blobs and check
-   that the released cases are retained.
+2. Record the source commit, verification semantics, and the base64url
+   SHA-256 of the raw index in [reference.json](reference.json). Update
+   the compiled corpus pins in [core.ts](core.ts) to match the certified
+   index. The published archive fields identify the frozen compatibility
+   baseline.
+3. Run qualification. The reference check compares vendored files to
+   Git blobs and checks that the published corpus inputs are retained.
+   Its reverse differential requires a recorded witness for every
+   changed result against the published verifier.
 
-The reference job runs `npm run check:reference -- --report` to compare
-the exact report rows. Report comparison uses Elixir 1.19 or 1.20 on
-OTP 28 or 29 linked to OpenSSL 3.5 or newer.
+The reference job compares exact reports over the full certified corpus
+using the Elixir runner from the pinned source. It uses Elixir 1.19 or 1.20
+on OTP 28 or 29 linked to OpenSSL 3.5 or newer.
 
 For Ed25519 admission work, build in the qualification environment with
 `npm run build`. Then `npm run check:ed25519 -- /path/to/elixir/repository`

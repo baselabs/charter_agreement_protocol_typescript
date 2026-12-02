@@ -14,6 +14,18 @@ const input = (fixture) => {
   return { name: packument.name, version, integrity: packument.versions[version]?.dist.integrity };
 };
 
+test("verifier release binds the semantically paired source and frozen archive independently", () => {
+  const manifest = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
+  const lock = JSON.parse(readFileSync(new URL("./package-lock.json", import.meta.url), "utf8"));
+  const reference = JSON.parse(readFileSync(new URL("./reference.json", import.meta.url), "utf8"));
+  assert.equal(manifest.version, "3.0.0");
+  assert.equal(lock.version, manifest.version);
+  assert.equal(lock.packages[""].version, manifest.version);
+  assert.equal(reference.corpus_source.verification_semantics, 8);
+  assert.equal(reference.version, "1.0.0");
+  assert.match(reference.archive_sha256, /^[a-f0-9]{64}$/);
+});
+
 test("reverse differential rejects swapped descriptor and signing witnesses", () => {
   const entries = [
     ["descriptor-publication-successor", "party_descriptor.verify"],

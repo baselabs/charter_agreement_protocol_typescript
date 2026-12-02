@@ -13,9 +13,9 @@ differential checks and requires deliberate verification mutations to
 fail those checks.
 
 The npm package ships the corpus in [`conformance/`](../../conformance/).
-Its [reference metadata](../../reference.json) pins the
-[canonical Elixir source](https://github.com/baselabs/charter_agreement_protocol/tree/391b63a94ae5cf4b32cd52d984a957215b829bfb/priv/conformance)
-and the raw index SHA-256. The corpus contains 932 cases in 18 files.
+Its [reference metadata](../../reference.json) pins the certified Elixir
+source commit and the raw index SHA-256. The [corpus index](../../conformance/index.json)
+lists the exact case and file counts.
 The loader checks the index pin and every listed file digest, so a
 different, self-consistent index cannot pass verification.
 
@@ -36,7 +36,7 @@ on replay.
 Revision 8 requires the revision's acceptance quorum, the applicable
 predecessor quorum, and any required assignment assent. Closure requires a
 termination quorum for the same governing revision, reason, and effective
-instant. See the [core specification](https://github.com/baselabs/charter_agreement_protocol/blob/391b63a94ae5cf4b32cd52d984a957215b829bfb/spec/core.md).
+instant. See the [core specification](https://github.com/baselabs/charter_agreement_protocol/blob/main/spec/core.md).
 
 The browser bench can inspect a receipt with its retained artifact set and
 an optional grant digest. Its download contains the same JSON evidence that

@@ -14,7 +14,7 @@ acceptances, termination notices, and action receipts.
 ## Why use CAP with the agents you already run
 
 Your agents already do the work. CAP keeps the agreement they work under: the exact terms each
-party signed, which version is in force, and which version an action was taken under. This package
+party signed, which version is in force, and which version the receipt names. This package
 checks that record in Node or a browser, with code that shares nothing with the Elixir reference,
 so the other side of an agreement can check your evidence without running your stack.
 
@@ -24,7 +24,7 @@ so the other side of an agreement can check your evidence without running your s
 | Which version applied on a given date? | Whatever the records say now | Worked out from the signed versions for any moment you name |
 | Terms change, a party is replaced, or the agreement ends | Someone edits the record | Each step is signed, and this verifier checks each one |
 | Two versions are in circulation | Usually found during a dispute | Conflicting signed versions are reported as evidence |
-| What did an agent do, and under which terms? | The operator's logs | A signed receipt names the exact version; checking it shows whether that version was in force and whether the record shows conflicting versions |
+| What action outcome did the issuer claim? | The operator's logs | The issuer's signed claim and the status of the revision it names |
 | Who can check all of this | The operator, from its own systems | Anyone with Node or a browser, offline; this verifier and the Elixir one must agree on every case in a public test corpus |
 
 **In everyday terms.** A supplier runs its agents on Elixir; its customer's systems are JavaScript.

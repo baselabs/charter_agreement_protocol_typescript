@@ -46,7 +46,10 @@ function verifyCorpusSource(scratch) {
   }
   console.log(`Canonical Elixir source ${source.commit}: ${files.length} exact Git blob(s)`);
   if (reference.package === "charter_agreement_protocol") {
-    return JSON.parse(git("cat-file", "blob", `FETCH_HEAD:priv/release-metadata.json`));
+    const metadata = JSON.parse(git("cat-file", "blob", "FETCH_HEAD:priv/release-metadata.json"));
+    assert.equal(metadata.index_sha256_base64url, source.index_sha256_base64url);
+    assert.equal(metadata.verification_semantics_version, source.verification_semantics);
+    return { checkout, metadata };
   }
 }
 
@@ -55,7 +58,7 @@ async function reverse(scratch, sourceMetadata) {
   await checkReverseDifferential(root, scratch, sourceMetadata);
 }
 
-async function verifyReference(scratch, sourceMetadata) {
+async function verifyReference(scratch, source) {
   const url = `https://repo.hex.pm/tarballs/${reference.package}-${reference.version}.tar`;
   const response = await fetch(url, { signal: AbortSignal.timeout(30000) });
   assert.equal(response.status, 200, `reference download: ${response.status}`);
@@ -76,41 +79,14 @@ async function verifyReference(scratch, sourceMetadata) {
       typeof value === "number" && context?.source ? { numberToken: context.source } : value);
     for (const { path } of index.files) {
       const current = caseDocument(readFileSync(join(root, "conformance", path)));
-      const currentCases = new Map(current.cases.map(({ expect_limited, ...one }) => [one.id, one]));
+      const currentCases = new Map(current.cases.map((one) => [one.id, immutableCaseInput(one)]));
       for (const one of caseDocument(read(path)).cases) {
-        assert.deepEqual(currentCases.get(one.id), one, one.id);
+        assert.deepEqual(currentCases.get(one.id), immutableCaseInput(one), one.id);
         releasedIds.add(one.id);
       }
     }
     assert.equal(releasedIds.size, index.total_cases);
-    if (!process.argv.includes("--report")) {
-      await reverse(scratch, sourceMetadata);
-    }
-    if (process.argv.includes("--report")) {
-      const sdk = join(scratch, "sdk");
-      mkdirSync(sdk);
-      execFileSync("tar", ["-xzf", contents, "-C", sdk]);
-      const result = join(scratch, "report.json");
-      const runner = join(scratch, "report.exs");
-      writeFileSync(runner, `
-        Mix.install([{:charter_agreement_protocol, path: ${JSON.stringify(sdk)}}])
-        {:ok, io} = StringIO.open("")
-        previous = Process.group_leader()
-        Process.group_leader(self(), io)
-        status = CharterAgreementProtocol.Conformance.Cli.run(["--corpus", Application.app_dir(:charter_agreement_protocol, "priv/conformance")])
-        Process.group_leader(self(), previous)
-        {_, bytes} = StringIO.contents(io)
-        File.write!(${JSON.stringify(result)}, bytes)
-        System.halt(status)
-      `);
-      execFileSync("elixir", [runner], { stdio: "inherit" });
-      const { reportFor } = await import("../index.ts");
-      const actual = reportFor(join(root, "conformance"));
-      assert.equal(actual.exitStatus, 0);
-      const current = JSON.parse(actual.bytes).results.filter((one) => releasedIds.has(one.id));
-      assert.deepEqual(current, JSON.parse(readFileSync(result)).results);
-      console.log(`Published Elixir/TypeScript verdicts match for ${releasedIds.size} cases`);
-    }
+    await reverse(scratch, source.metadata);
     console.log(`Released Elixir corpus retained: ${releasedIds.size} cases`);
   } else {
     assert.deepEqual(readFileSync(join(root, "conformance/signer_cases.json")), read("signer_cases.json"));
@@ -119,13 +95,45 @@ async function verifyReference(scratch, sourceMetadata) {
   }
 }
 
+async function verifyAgreement(scratch, source) {
+  const { checkout, metadata } = source;
+  const { algorithmRegistryDigest, reportFor } = await import("../index.ts");
+  assert.equal(algorithmRegistryDigest(), metadata.signature_registry_digest);
+  execFileSync("git", ["checkout", "--quiet", "--detach", "FETCH_HEAD"], { cwd: checkout });
+  const result = join(scratch, "report.json");
+  const runner = join(scratch, "report.exs");
+  const corpus = join(checkout, reference.corpus_path);
+  writeFileSync(runner, `
+    Mix.install([{:charter_agreement_protocol, path: ${JSON.stringify(checkout)}}])
+    {:ok, io} = StringIO.open("")
+    previous = Process.group_leader()
+    Process.group_leader(self(), io)
+    status = CharterAgreementProtocol.Conformance.Cli.run(["--corpus", ${JSON.stringify(corpus)}])
+    Process.group_leader(self(), previous)
+    {_, bytes} = StringIO.contents(io)
+    File.write!(${JSON.stringify(result)}, bytes)
+    System.halt(status)
+  `);
+  execFileSync("elixir", [runner], { stdio: "inherit" });
+  const actual = reportFor(join(root, "conformance"));
+  assert.equal(actual.exitStatus, 0);
+  assert.deepEqual(Buffer.from(actual.bytes), readFileSync(result), "exact Elixir and TypeScript report bytes");
+  console.log("Certified Elixir and TypeScript reports match for every case");
+}
+
+function immutableCaseInput({ expect, expect_limited, ...input }) {
+  return input;
+}
+
 const scratch = mkdtempSync(join(tmpdir(), "charter-reference-"));
 try {
-  const sourceMetadata = verifyCorpusSource(scratch);
-  if (process.argv.includes("--reverse-differential")) {
-    await reverse(scratch, sourceMetadata);
+  const source = verifyCorpusSource(scratch);
+  if (process.argv.includes("--report")) {
+    await verifyAgreement(scratch, source);
+  } else if (process.argv.includes("--reverse-differential")) {
+    await reverse(scratch, source.metadata);
   } else {
-    await verifyReference(scratch, sourceMetadata);
+    await verifyReference(scratch, source);
   }
 } finally {
   rmSync(scratch, { recursive: true, force: true });

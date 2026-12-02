@@ -3,6 +3,29 @@
 Use this changelog to track public changes to
 `@charter-agreement-protocol/verifier` between releases.
 
+## [Unreleased]
+
+### Added
+
+- Decode receipt claims independently of signature verification and report
+  the verified receipt key and its descriptor positions.
+- Report exact compact envelope digests and issuer-time ordering against
+  caller-supplied observations.
+- Check caller-pinned chain heads, accepted revision minimums, publication
+  parties, and descriptor checkpoints.
+- Verify descriptor possession proofs and expose purpose-specific signing
+  transcripts for external custody.
+
+### Changed
+
+- Require a signed chain view for receipt verification and an accepted
+  named revision for checked receipt preparation.
+- Replace receipt `chain_conflict` with `view_fork` and `named_revision`.
+- Preserve common-prefix descriptor assent and retain contested assent
+  without credit.
+- Report issuance eligibility separately from historical algorithm support.
+- Compare exact TypeScript and Elixir reports over the paired corpus.
+
 ## [2.0.1] - 2026-12-02
 
 ### Changed

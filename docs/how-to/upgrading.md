@@ -6,6 +6,27 @@ Check the [compatibility policy](../reference/compatibility.md) and the
 version with stored verification results so you can verify them again when
 you upgrade.
 
+## Upgrading to 3.0
+
+1. Pass all four retained artifact lists to `verifyReceipt`. Use
+   `decodeReceipt` when you need to read the claims before you have the
+   signed artifacts. Update receipt preparation to use a chain view
+   that contains the accepted revision named by the receipt.
+2. Replace `chain_conflict` readers with `view_fork` and
+   `named_revision`. Reverify stored receipts if the application uses
+   those facts or the new key provenance. Display the outcome as the
+   issuer's signed claim.
+3. Hand `plan.request` to the signer. Use its `purpose` and sign the
+   exact `transcript`. Use `envelope_digest` when identifying the
+   exact compact and keep using the content digest for protocol pins.
+4. Deploy revision-9-capable verifiers before producing descriptors with
+   possession proofs. Recheck any verification profile with an explicit
+   revision range. See [Rotate descriptor keys](rotate-descriptor-keys.md)
+   for the issuance and publication sequence.
+
+See the [verifier API](../reference/api.md) for the new facts and caller
+pins.
+
 ## Upgrading to 2.x
 
 Add a `"party_replacement"` branch to exhaustive switches on `SigningKind`
@@ -24,6 +45,6 @@ accepts the compact layout.
 
 ## Upgrading the companion signer
 
-Check the companion signer's verifier dependency when upgrading both packages.
-Signer 1.1.0 depends on verifier `^2.0.0`, so verifier 2.0.1 satisfies it
-without a second copy.
+Pair verifier 3.0 with signer 2.0. Qualify and deploy the verifier first.
+Then install the companion signer that declares verifier 3.0 and accepts
+signing requests with explicit purposes.

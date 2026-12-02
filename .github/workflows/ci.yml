@@ -167,7 +167,7 @@ jobs:
           npm run check:package
 
   reference:
-    name: Published Elixir report agreement
+    name: Certified Elixir report agreement
     runs-on: ubuntu-26.04
     timeout-minutes: 5 # Run 44077949078: reference agreement took 20s; under 2.5 minutes, so the 5-minute floor for short jobs.
     steps:
@@ -219,7 +219,7 @@ jobs:
         run: npm ci
       - name: Build the verifier
         run: npm run build
-      - name: Compare the published Elixir and TypeScript reports
+      - name: Compare exact Elixir and TypeScript reports
         run: npm run check:reference -- --report
 
   site:

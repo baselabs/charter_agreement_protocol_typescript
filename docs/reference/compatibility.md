@@ -14,8 +14,8 @@ The verifier uses Node built-ins and has zero runtime package dependencies.
 
 | Verifier version | Security fixes |
 |---|---|
-| 2.x | Supported |
-| Earlier releases | [Upgrade to 2.x](../how-to/upgrading.md) |
+| 3.x | Supported |
+| Earlier releases | [Upgrade to 3.0](../how-to/upgrading.md#upgrading-to-30) |
 
 Report vulnerabilities using the [security policy](../../SECURITY.md).
 
@@ -31,3 +31,17 @@ New exports, optional options, and optional fields are minor additions.
 Compatible bug and security fixes can tighten malformed-input handling.
 The [changelog](../../CHANGELOG.md) records those changes. Package versions
 do not change an artifact's `protocol_revision`.
+
+
+## Protocol revisions
+
+| Surface | Revisions |
+|---|---|
+| Party descriptors | 1, 2, 3, 8, 9 |
+| Descriptor publications | 8, 9 |
+| Charter revisions, acceptances, termination notices | 1, 2, 3, 8 |
+| Receipts | 1, 2, 3 |
+
+The verifier pairs with CAP 2.0 and retains historical signature
+verification. See the [conformance evidence](../topics/conformance-evidence.md)
+for the paired corpus and the frozen release baseline.
