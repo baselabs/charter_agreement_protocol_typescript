@@ -56,12 +56,6 @@ jobs:
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::release_commit does not declare an npm release version"; exit 1; }
           tag_stem="${name#@}"
           tag="baselabs_${tag_stem//[^a-z0-9_]/_}-v$version"
-          # These releases already have legacy tags. Every new release uses its package name.
-          if [[ "$name" == "@charter-agreement-protocol/verifier" ]]; then
-            case "$version" in
-              0.1.1|0.1.2|0.2.0|0.2.1|0.3.0|0.4.0|0.4.1|0.5.0|0.6.0|0.7.0|1.0.0|2.0.0|2.0.1) tag="v$version" ;;
-            esac
-          fi
           tags=$(gh api "$repo/git/matching-refs/tags/$tag" --jq '.[].ref')
           if grep -Fx "refs/tags/$tag" <<< "$tags" >/dev/null; then
             echo "::error::This release version is already tagged"
