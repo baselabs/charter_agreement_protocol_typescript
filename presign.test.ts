@@ -852,7 +852,10 @@ test("max_bytes counts the final signature segment at the exact bound", () => {
   for (const algorithm of ["Ed25519", "ML-DSA-65"]) {
     const set = mintedSet(algorithm);
     for (const kind of ["descriptor", "receipt"] as const) {
-      const claims = kind === "descriptor" ? set.parties[0].claims : set.receipt;
+      // Pad the receipt past every chain artifact so the exact bound is the receipt's own.
+      const padding = Object.fromEntries(Array.from({ length: 8 }, (_unused, index) => [`com.example/pad-${index}`, "x".repeat(4000)]));
+      const claims = kind === "descriptor" ? set.parties[0].claims :
+        { ...set.receipt, extensions: { critical: {}, optional: padding } };
       const context = kind === "descriptor" ? null : set.chain;
       const compact = rawCompact(kind, "k", claims, algorithm, set.parties[0].privateKey);
       const max_bytes = Buffer.byteLength(compact);
