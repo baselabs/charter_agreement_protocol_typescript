@@ -311,20 +311,27 @@ test("a malformed legacy acceptance precedes duplicate coordinates", () => {
     { ok: false, code: "compact_invalid" });
 });
 
-test("retained bare receipt text defers its UTF-8 limit until after claims and key checks", () => {
+test("receipt preparation refuses bare revision text before inspecting claims or keys", () => {
   const { kid, claims, public_key: key } = fixture("signing-prepare", "signing-ed25519-receipt");
   const options = { limits: { max_bytes: 4096 } };
   for (const revision of ["x".repeat(4097), "é".repeat(2049)]) {
-    const retained = api.retainSigningContext("receipt", revision, options);
-    assert.ok(retained.ok);
-    for (const [input, publicKey, code] of [
-      [{}, key, "signing_input_invalid"],
-      [claims, "AAAA", "signing_key_invalid"],
-      [claims, key, "limit_exceeded"],
-    ] as const) {
-      assert.deepEqual(retained.value(kid, input, publicKey), { ok: false, code });
-      assert.deepEqual(api.prepareSigning("receipt", kid, input, publicKey, revision, options), { ok: false, code });
-    }
+    const refused = { ok: false, code: "signing_refused" };
+    assert.deepEqual(api.retainSigningContext("receipt", revision as never, options), refused);
+    assert.deepEqual(api.prepareSigning("receipt", kid, claims, key, revision as never, options), refused);
+  }
+});
+
+test("malformed caller pins and observation instants return typed errors", () => {
+  const invalid = { ok: false, code: "invalid_type" };
+  for (const expect of [null, [], { minimum: 1 }, { min_revision_number: 0 }, { min_revision_number: 1.5 },
+    { min_revision_number: Number.MAX_SAFE_INTEGER + 1 }, { head_digest: "invalid" }]) {
+    assert.deepEqual(api.verifyChain(chain, { expect } as never), invalid);
+  }
+  assert.deepEqual(api.verifyDescriptor(descriptor.compact, null, { descriptor_checkpoint: "" }), invalid);
+  assert.deepEqual(api.verifyDescriptorChain([descriptor.compact], { descriptor_checkpoint: "" }), invalid);
+  for (const observed_at of ["invalid", "2026-03-01T10:00:00+00:00", "2026-03-01T10:00:00." + "0".repeat(64) + "Z", 1]) {
+    assert.deepEqual(api.verifyReceipt(receipt.compact, receipt.chain, { observed_at } as never), invalid);
+    assert.deepEqual(api.verifyTermination(termination.compact, termination.revision_text, termination.descriptor_compacts, { observed_at } as never), invalid);
   }
 });
 

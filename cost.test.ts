@@ -42,7 +42,7 @@ for (const shape of ["sparse", "proxy", "message", "other bytes", "ignored keys"
         } else {
           claims = { items: Array.from({ length: 100000 }, (_, i) => ({ i, values: [i, i, i] })) };
         }
-        run = () => api.prepareSigning("receipt", "k", claims, "AAAA", "x");
+        run = () => api.prepareSigning("receipt", "k", claims, "AAAA", { revisions: [], acceptances: [], descriptors: [], terminations: [] });
       }
       const start = performance.now();
       const result = run();

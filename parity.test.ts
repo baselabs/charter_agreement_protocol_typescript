@@ -59,7 +59,7 @@ test("browser bundle verifies signed descriptors and a dual acceptance chain", a
 test("browser bundle runs every certified case with its explicit substrate verdict", async () => {
   const browser = await bundledVerifier();
   const corpus = api.loadCorpus(new URL("./conformance", import.meta.url).pathname);
-  assert.equal(corpus.cases.length, 932);
+  assert.equal(corpus.cases.length, corpus.index.total_cases);
   assert.equal(corpus.cases.filter((one) => one.expect_limited).length, 50);
   for (const one of corpus.cases) {
     assert.deepEqual(browser.runConformanceCase(one), one.expect_limited ?? one.expect, one.id);
@@ -128,13 +128,13 @@ test("ordinary and replacement operations require the corresponding marker on bo
   }
 });
 
-test("bare revision eight receipts disclose ownership and refuse preparation", () => {
+test("bare revisions support claims decoding and refuse receipt verification and preparation", () => {
   const bare = fixture("receipt-verify", "receipt-bare-revision-eight-descriptive");
   const held = fixture("receipt-verify", "assignment-receipt-new-holder");
-  const descriptive = api.verifyReceipt(bare.compact, bare.revision_text);
-  assert.ok(descriptive.ok);
-  assert.ok(descriptive.facts.not_verified.includes("signature"));
-  assert.ok(descriptive.facts.not_verified.includes("ownership"));
+  assert.deepEqual(api.verifyReceipt(bare.compact, bare.revision_text), { ok: false, code: "signature_unverifiable" });
+  const decoded = api.decodeReceipt(bare.compact);
+  assert.ok(decoded.ok);
+  assert.equal(decoded.claims.outcome, "effect_committed");
 
   const verified = api.verifyReceipt(held.compact, held.chain);
   assert.ok(verified.ok);
@@ -615,7 +615,7 @@ test("standalone profiles reach their reverified context in order", async (t) =>
       assert.deepEqual(verify("broken", revisionText, f.descriptor_compacts, { profile: { revisions: { min: 2, max: 3 } } }), { ok: false, code: "revision_outside_profile" });
     });
   }
-  for (const [suffix, code] of [["narrow-valid", null], ["context-algorithm-outside", "algorithm_outside_profile"], ["revision-only-algorithm-outside", "algorithm_outside_profile"], ["revision-only-revision-outside", "revision_outside_profile"]] as const) {
+  for (const [suffix, code] of [["narrow-valid", null], ["context-algorithm-outside", "algorithm_outside_profile"], ["revision-only-algorithm-outside", "signature_unverifiable"], ["revision-only-revision-outside", "signature_unverifiable"]] as const) {
     await t.test(`receipt ${suffix}`, () => {
       const f = fixture("receipt-verify", `receipt-profile-${suffix}`);
       const result = api.verifyReceipt(f.compact, f.revision_text ?? f.chain, { profile: f.profile });
@@ -623,21 +623,18 @@ test("standalone profiles reach their reverified context in order", async (t) =>
       else assert.ok(result.ok);
     });
   }
-  await t.test("receipt revision context leaves signatures unchecked", () => {
+  await t.test("receipt decode preserves the claims even with an unauthentic signature", () => {
     const f = fixture("receipt-verify", "receipt-profile-revision-only-algorithm-outside");
     const [header, payload] = f.compact.split(".");
     const compact = `${header}.${payload}.${Buffer.alloc(64).toString("base64url")}`;
-    const result = api.verifyReceipt(compact, f.revision_text);
-    assert.ok(result.ok);
-    assert.equal(result.facts.governing_match, "undetermined");
-    assert.deepEqual(api.verifyReceipt(compact, f.revision_text, { profile: f.profile }), { ok: false, code: "algorithm_outside_profile" });
-    assert.deepEqual(api.verifyReceipt("broken", f.revision_text, { profile: { revisions: { min: 2, max: 3 } } }), { ok: false, code: "revision_outside_profile" });
-    assert.ok(result.facts.not_verified.includes("signature"));
-    const laterEnvelope = changeClaims(compact, (c) => ({ ...c, protocol_revision: 3 }));
-    assert.ok(api.verifyReceipt(laterEnvelope, f.revision_text).ok);
-    assert.deepEqual(api.verifyReceipt(laterEnvelope, f.revision_text, { profile: { revisions: { min: 1, max: 2 } } }), { ok: false, code: "revision_outside_profile" });
-    assert.deepEqual(api.verifyReceipt(changeClaims(compact, (c) => ({ ...c, revision_digest: sampleDigest })), f.revision_text, { profile: f.profile }), { ok: false, code: "receipt_claims_mismatch" });
-    assert.deepEqual(api.verifyReceipt(changeClaims(compact, (c) => ({ ...c, extra: true })), f.revision_text, { profile: f.profile }), { ok: false, code: "unknown_member" });
+    const original = api.decodeReceipt(f.compact);
+    const decoded = api.decodeReceipt(compact);
+    assert.ok(original.ok && decoded.ok);
+    assert.deepEqual(decoded.claims, original.claims);
+    assert.equal(decoded.digest, original.digest);
+    assert.notEqual(decoded.envelope_digest, original.envelope_digest);
+    assert.deepEqual(api.verifyReceipt(compact, f.revision_text), { ok: false, code: "signature_unverifiable" });
+    assert.deepEqual(api.decodeReceipt(changeClaims(compact, (c) => ({ ...c, extra: true }))), { ok: false, code: "unknown_member" });
   });
 });
 

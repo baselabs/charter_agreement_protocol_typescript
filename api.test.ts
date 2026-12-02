@@ -104,14 +104,16 @@ test("verifyReceipt goes green on the certified governing match", () => {
   const verified = verifyReceipt(receipt.input.compact, receipt.input.chain);
   assert.ok(verified.ok);
   assert.equal(verified.facts.governing_match, "match");
-  assert.equal(verified.facts.chain_conflict, "none");
+  assert.equal(verified.facts.view_fork, "none");
+  assert.equal(verified.facts.named_revision, "accepted");
 });
 
 test("verifyReceipt reports a fork for an accepted revision", () => {
   const receipt = corpusCase("receipt-verify.json", "receipt-accepted-revision-in-fork");
   const verified = verifyReceipt(receipt.input.compact, receipt.input.chain);
   assert.ok(verified.ok);
-  assert.equal(verified.facts.chain_conflict, "fork_evidenced");
+  assert.equal(verified.facts.view_fork, "forked");
+  assert.equal(verified.facts.named_revision, "accepted");
   assert.equal(verified.facts.governing_match, "undetermined");
   assert.equal(verified.facts.deployment_digest_matched, true);
   assert.equal(verified.facts.claims.outcome, "effect_committed");
@@ -623,7 +625,7 @@ test("capabilities reports a verifiable verdict per registry row", () => {
 test("algorithmRegistryDigest equals the reference identity", () => {
   assert.equal(
     algorithmRegistryDigest(),
-    "sha-256:bPZY8aw4NCp3kMt4bZAACFZIcBctGGuTSa6avESQlrM",
+    "sha-256:CdUQ1OseVLaYUPDduyzG5v8ulLnUEQSJRQuR6mOZNWc",
   );
 });
 
@@ -1197,4 +1199,72 @@ test("revision-8 framing admits descriptors, acceptances and termination notices
 
   const receipt = corpusCase("receipt-verify.json", "receipt-rejects-revision-eight-envelope").input.compact;
   assert.deepEqual(publicApi.decodeArtifact(receipt), { ok: false, code: "protected_header_invalid" });
+});
+
+test("chain expectations use the unique accepted head and minimum accepted revision", () => {
+  const { input } = corpusCase("chain-verify.json", "chain-dual-acceptance-valid");
+  const linear = verifyChain(input);
+  assert.ok(linear.ok);
+  const [head] = linear.facts.acceptedDigests;
+  assert.ok(verifyChain(input, { expect: { head_digest: head, min_revision_number: 1 } }).ok);
+  assert.deepEqual(verifyChain(input, { expect: { head_digest: "sha-256:" + "A".repeat(43) } }),
+    { ok: false, code: "chain_head_mismatch" });
+  assert.deepEqual(verifyChain({ ...input, acceptances: [] }, { expect: { min_revision_number: 1 } }),
+    { ok: false, code: "chain_revision_below_minimum" });
+  const { chain } = corpusCase("receipt-verify.json", "receipt-accepted-revision-in-fork").input;
+  const forked = verifyChain(chain);
+  assert.ok(forked.ok);
+  assert.equal(forked.facts.topology, "forked");
+  assert.deepEqual(verifyChain(chain, { expect: { head_digest: forked.facts.acceptedDigests[0] } }),
+    { ok: false, code: "chain_head_mismatch" });
+});
+
+test("authenticated receipts report the key material, envelope and issuer time", () => {
+  const { compact, chain } = corpusCase("receipt-verify.json", "receipt-signed-governing-match").input;
+  const decoded = publicApi.decodeReceipt(compact);
+  assert.ok(decoded.ok);
+  const { occurred_at, revision_digest } = decoded.claims;
+  const verified = verifyReceipt(compact, chain, { observed_at: occurred_at });
+  assert.ok(verified.ok);
+  assert.equal(verified.facts.issuer_time_ordering, "equal");
+  assert.equal(verified.facts.receipt_digest, decoded.digest);
+  assert.equal(verified.facts.envelope_digest, decoded.envelope_digest);
+  assert.equal(decoded.envelope_digest, publicApi.taggedDigest("compact_envelope", Buffer.from(compact)));
+  assert.equal(verified.facts.claims.revision_digest, revision_digest);
+  assert.equal(verified.facts.claims.outcome, "effect_committed");
+  assert.match(verified.facts.signing_key_thumbprint, /^sha-256:/);
+  assert.ok(verified.facts.signing_key_descriptors.some((point) => point.key_status === "active"));
+  const later = verifyReceipt(compact, chain, { observed_at: "9999-01-01T00:00:00Z" });
+  const earlier = verifyReceipt(compact, chain, { observed_at: "0001-01-01T00:00:00Z" });
+  assert.ok(later.ok && earlier.ok);
+  assert.equal(later.facts.issuer_time_ordering, "before");
+  assert.equal(earlier.facts.issuer_time_ordering, "after");
+});
+
+test("termination compares the signed effective time with a supplied observation", () => {
+  const { compact, revision_text, descriptor_compacts } = corpusCase("termination-verify.json", "termination-valid").input;
+  const verified = verifyTermination(compact, revision_text, descriptor_compacts);
+  assert.ok(verified.ok);
+  assert.equal(verified.facts.issuer_time_ordering, null);
+  assert.equal(verified.facts.envelope_digest, publicApi.taggedDigest("compact_envelope", Buffer.from(compact)));
+  const observed = verifyTermination(compact, revision_text, descriptor_compacts, { observed_at: verified.facts.claims.effective_at });
+  assert.ok(observed.ok);
+  assert.equal(observed.facts.issuer_time_ordering, "equal");
+});
+
+test("issuance eligibility leaves historical algorithm verification available", () => {
+  assert.deepEqual(publicApi.emissions(), { Ed25519: 2, "ML-DSA-65": 3, "ML-DSA-87": 3 });
+  const rows = new Map(publicApi.algorithmRegistry().map((row) => [row.name, row.issuance]));
+  assert.equal(rows.get("EdDSA"), "verify_only");
+  assert.equal(rows.get("ML-DSA-44"), "verify_only");
+  const { compact } = corpusCase("party_descriptor-verify.json", "party-descriptor-genesis-valid").input;
+  assert.ok(verifyDescriptor(compact).ok);
+  const claims = JSON.parse(Buffer.from(compact.split(".")[1], "base64url").toString());
+  assert.deepEqual(descriptorSigningInput("k", claims, "EdDSA"), { ok: false, code: "signing_input_invalid" });
+  const verifyOnlyKey = {
+    key_id: "archived", algorithm: "ML-DSA-44", public_key: Buffer.alloc(1312).toString("base64url"), status: "retired",
+  };
+  assert.deepEqual(publicApi.descriptorPossessionSigningInputs({
+    ...claims, protocol_revision: 9, verification_keys: [...claims.verification_keys, verifyOnlyKey],
+  }), { ok: false, code: "descriptor_invalid" });
 });

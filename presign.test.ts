@@ -330,10 +330,8 @@ for (const algorithm of ["Ed25519", "ML-DSA-65"]) {
     assert.ok(receipt.ok);
     assert.equal(receipt.facts.scope_status, "outside");
     assert.equal(receipt.facts.signer_thumbprint, restricted.thumbprint);
-    const bare = api.verifyReceipt(compact, revisionText);
-    assert.ok(bare.ok);
-    assert.equal(bare.facts.scope_status, "not_verified");
-    assert.equal(bare.facts.signer_thumbprint, null);
+    assert.deepEqual(api.verifyReceipt(compact, revisionText as never), { ok: false, code: "signature_unverifiable" });
+    assert.ok(api.decodeReceipt(compact).ok);
     const unrecognized = api.verifyReceipt(signAs("receipt", { ...world.receipt, revision_digest: world.rootDigest }), chain);
     assert.ok(unrecognized.ok);
     assert.equal(unrecognized.facts.scope_status, "not_verified");
@@ -518,14 +516,21 @@ for (const algorithm of ["Ed25519", "ML-DSA-65"]) test(`prepare and real finish 
   const set = mintedSet(algorithm);
   for (const [kind, claims, context] of [
     ["descriptor", set.parties[0].claims, null], ["acceptance", set.acceptance, set.chain],
-    ["termination", set.termination, set.chain], ["receipt", set.receipt, set.chain], ["receipt", set.receipt, set.revisionText],
+    ["termination", set.termination, set.chain], ["receipt", set.receipt, set.chain],
   ] as const) {
     const prepared = api.prepareSigning(kind, "k", claims, set.parties[0].publicKey, context, { algorithm });
     assert.ok(prepared.ok, JSON.stringify(prepared));
     assert.ok(prepared.plan instanceof api.SigningPlan);
     assert.equal(prepared.plan.kind, kind);
-    assert.equal(prepared.plan.key, typeof context === "string" ? "unnamed" : "matched");
-    const finished = api.finishSigning(prepared.plan, new Uint8Array(sign(null, prepared.plan.input.message, set.parties[0].privateKey)));
+    assert.equal(prepared.plan.key, "matched");
+    const request = prepared.plan.request;
+    assert.equal(request.kind, kind === "descriptor" ? "party_descriptor" : kind);
+    assert.equal(request.purpose, kind === "descriptor" ? "descriptor_continuity" : kind);
+    assert.equal(request.kid, "k");
+    assert.equal(request.alg, algorithm);
+    assert.equal(request.protocol_revision, claims.protocol_revision);
+    assert.deepEqual(request.transcript, prepared.plan.input.message);
+    const finished = api.finishSigning(prepared.plan, new Uint8Array(sign(null, request.transcript, set.parties[0].privateKey)));
     assert.ok(finished.ok, JSON.stringify(finished));
     assert.equal(api.decodeArtifact(finished.compact).ok, true);
   }
@@ -749,20 +754,25 @@ function rotatedSet(holdSuccessor = true) {
   return { ...set, chain, nextKey, acceptance, nextRevisionText: revisionText };
 }
 
-test("receipt prepare accepts both same-kid keys in the retained view", () => {
+test("receipt preparation resolves same-kid keys against the named accepted revision", () => {
   const set = rotatedSet();
-  const claims = { ...set.receipt, revision_number: 3, revision_digest: "sha-256:" + "A".repeat(43) };
-  for (const pair of [set.parties[0], set.nextKey]) {
+  const successor = { ...set.receipt, revision_number: 2, revision_digest: set.acceptance.revision_digest };
+  for (const [pair, other, claims] of [
+    [set.parties[0], set.nextKey, set.receipt],
+    [set.nextKey, set.parties[0], successor],
+  ] as const) {
     const compact = rawCompact("receipt", "k", claims, "Ed25519", pair.privateKey);
     assert.ok(api.verifyReceipt(compact, set.chain).ok);
     const prepared = api.prepareSigning("receipt", "k", claims, pair.publicKey, set.chain);
     assert.ok(prepared.ok, JSON.stringify(prepared));
-    const finished = api.finishSigning(prepared.plan, sign(null, prepared.plan.input.message, pair.privateKey));
+    const finished = api.finishSigning(prepared.plan, sign(null, prepared.plan.request.transcript, pair.privateKey));
     assert.ok(finished.ok);
     assert.equal(finished.compact, compact);
+    assert.deepEqual(api.prepareSigning("receipt", "k", claims, other.publicKey, set.chain),
+      { ok: false, code: "signing_key_mismatch" });
   }
-  assert.deepEqual(api.prepareSigning("receipt", "k", claims, keyPair().publicKey, set.chain), { ok: false, code: "signing_key_mismatch" });
-  assert.deepEqual(api.prepareSigning("receipt", "absent", claims, set.parties[0].publicKey, set.chain), { ok: false, code: "signing_key_mismatch" });
+  assert.deepEqual(api.prepareSigning("receipt", "absent", set.receipt, set.parties[0].publicKey, set.chain),
+    { ok: false, code: "signing_key_mismatch" });
 });
 
 test("an unheld successor descriptor reports acceptance_claims_mismatch", () => {
@@ -808,13 +818,13 @@ test("receipt preparation reads the retained set under strict caller limits", ()
   assert.deepEqual(api.prepareSigning("receipt", "k", set.receipt, set.parties[0].publicKey, set.chain, options), { ok: false, code: "limit_exceeded" });
 });
 
-test("bare-revision receipt preparation checks the revision profile first", () => {
+test("bare-revision receipt preparation refuses despite a valid narrow profile", () => {
   const set = mintedSet("ML-DSA-65");
   const options = { algorithm: "ML-DSA-65", profile: { revisions: { min: 3, max: 3 } } };
   assert.equal(set.receipt.protocol_revision, 3);
   assert.equal(set.revision.protocol_revision, 2);
-  assert.deepEqual(api.prepareSigning("receipt", "k", set.receipt, set.parties[0].publicKey, set.revisionText, options),
-    { ok: false, code: "revision_outside_profile" });
+  assert.deepEqual(api.prepareSigning("receipt", "k", set.receipt, set.parties[0].publicKey, set.revisionText as never, options),
+    { ok: false, code: "signing_refused" });
 });
 
 test("raised limits build and finish a 1601202-byte receipt", () => {
@@ -829,8 +839,8 @@ test("raised limits build and finish a 1601202-byte receipt", () => {
   assert.equal(Buffer.byteLength(compact), 1_601_202);
   assert.deepEqual(api.receiptSigningInput("k", claims), { ok: false, code: "signing_input_invalid" });
   const options = { limits: { max_bytes: 4 * 1024 * 1024 } };
-  assert.ok(api.verifyReceipt(compact, set.revisionText, options).ok);
-  const prepared = api.prepareSigning("receipt", "k", claims, set.parties[0].publicKey, set.revisionText, options);
+  assert.ok(api.verifyReceipt(compact, set.chain, options).ok);
+  const prepared = api.prepareSigning("receipt", "k", claims, set.parties[0].publicKey, set.chain, options);
   assert.ok(prepared.ok, JSON.stringify(prepared));
   assert.deepEqual(api.assembleCompact(prepared.plan.input, sign(null, prepared.plan.input.message, set.parties[0].privateKey)), { ok: false, code: "signing_input_invalid" });
   const finished = api.finishSigning(prepared.plan, sign(null, prepared.plan.input.message, set.parties[0].privateKey));
@@ -843,7 +853,7 @@ test("max_bytes counts the final signature segment at the exact bound", () => {
     const set = mintedSet(algorithm);
     for (const kind of ["descriptor", "receipt"] as const) {
       const claims = kind === "descriptor" ? set.parties[0].claims : set.receipt;
-      const context = kind === "descriptor" ? null : set.revisionText;
+      const context = kind === "descriptor" ? null : set.chain;
       const compact = rawCompact(kind, "k", claims, algorithm, set.parties[0].privateKey);
       const max_bytes = Buffer.byteLength(compact);
       const prepared = api.prepareSigning(kind, "k", claims, set.parties[0].publicKey, context, { algorithm, limits: { max_bytes } });
@@ -860,7 +870,7 @@ test("raised string and depth limits apply to the build and set reads", () => {
   for (let i = 0; i < 70; i++) nested = { child: nested };
   const receipt = { ...set.receipt, extensions: { critical: {}, optional: { "com.example/deep": nested } } };
   assert.equal(api.receiptSigningInput("k", receipt).ok, false);
-  assert.ok(api.prepareSigning("receipt", "k", receipt, set.parties[0].publicKey, set.revisionText, { limits: { max_depth: 128 } }).ok);
+  assert.ok(api.prepareSigning("receipt", "k", receipt, set.parties[0].publicKey, set.chain, { limits: { max_depth: 128 } }).ok);
   const revision = { ...set.revision, extensions: { critical: {}, optional: { "com.example/pad": "x".repeat(70000) } } };
   const revisionText = api.canonical(revision);
   const digest = api.taggedDigest("charter_revision_content", Buffer.from(revisionText));
@@ -872,7 +882,7 @@ test("raised string and depth limits apply to the build and set reads", () => {
   assert.ok(api.finishSigning(prepared.plan, sign(null, prepared.plan.input.message, set.parties[0].privateKey)).ok);
 });
 
-test("browser shim refuses ML-DSA prepare including a bare-revision receipt", async () => {
+test("browser shim reports unavailable ML-DSA preparation", async () => {
   const set = mintedSet("ML-DSA-65");
   const scratch = mkdtempSync(join(tmpdir(), "cap-presign-browser-"));
   try {
@@ -884,7 +894,7 @@ test("browser shim refuses ML-DSA prepare including a bare-revision receipt", as
       assert.deepEqual(browser.prepareSigning("descriptor", kid, set.parties[0].claims, publicKey, null, { algorithm: "ML-DSA-65" }),
         { ok: false, code: "signing_key_mismatch" });
     }
-    for (const [kind, claims, context] of [["descriptor", set.parties[0].claims, null], ["receipt", set.receipt, set.revisionText],
+    for (const [kind, claims, context] of [["descriptor", set.parties[0].claims, null],
       ["acceptance", set.acceptance, set.chain], ["termination", set.termination, set.chain], ["receipt", set.receipt, set.chain]]) {
       assert.deepEqual(browser.prepareSigning(kind, "k", claims, set.parties[0].publicKey, context, { algorithm: "ML-DSA-65" }), { ok: false, code: "algorithm_unsupported_on_substrate" });
     }
@@ -905,9 +915,7 @@ test("prepare shares descriptor and receipt checks up to the signature step", ()
     ["descriptor", pair.claims, null, { profile: { algorithms: ["EdDSA"] } }, (c: string) => api.verifyDescriptor(c, null, { profile: { algorithms: ["EdDSA"] } })],
     ["descriptor", { ...pair.claims, descriptor_number: 2, party_id: pair.digest, prev_descriptor_digest: pair.digest }, null, {}, (c: string) => api.verifyDescriptor(c)],
     ["receipt", set.receipt, set.chain, {}, (c: string) => api.verifyReceipt(c, set.chain)],
-    ["receipt", set.receipt, set.revisionText, {}, (c: string) => api.verifyReceipt(c, set.revisionText)],
     ["receipt", { ...set.receipt, deployment_digest: "sha-256:" + "A".repeat(43) }, set.chain, {}, (c: string) => api.verifyReceipt(c, set.chain)],
-    ["receipt", { ...set.receipt, revision_digest: "sha-256:" + "A".repeat(43) }, set.revisionText, {}, (c: string) => api.verifyReceipt(c, set.revisionText)],
     ["receipt", set.receipt, set.chain, { profile: { algorithms: ["EdDSA"] } }, (c: string) => api.verifyReceipt(c, set.chain, { profile: { algorithms: ["EdDSA"] } })],
   ] as const) {
     const compact = rawCompact(kind, "k", claims, "Ed25519", pair.privateKey);
@@ -917,10 +925,9 @@ test("prepare shares descriptor and receipt checks up to the signature step", ()
       assert.ok(prepared.ok, JSON.stringify(prepared));
       assert.equal(prepared.plan.input.message.toString(), compact.split(".").slice(0, 2).join("."));
       const signatureOnly = verify(compact.split(".").slice(0, 2).join(".") + "." + Buffer.alloc(64).toString("base64url"));
-      if (typeof context !== "string") assert.deepEqual(signatureOnly, { ok: false, code: "signature_invalid" });
+      assert.deepEqual(signatureOnly, { ok: false, code: "signature_invalid" });
       const other = api.prepareSigning(kind, "k", claims, keyPair().publicKey, context, options as api.VerificationOptions);
-      if (typeof context === "string") assert.ok(other.ok && other.plan.key === "unnamed");
-      else assert.deepEqual(other, { ok: false, code: "signing_key_mismatch" });
+      assert.deepEqual(other, { ok: false, code: "signing_key_mismatch" });
     } else {
       assert.deepEqual(prepared, { ok: false, code: result.code });
     }
@@ -969,6 +976,237 @@ test("prepare rejects cyclic and invalid JSON claims without throwing", () => {
   cycle.child = cycle;
   for (const value of [cycle, 9007199254740992, 9007199254740993n, () => 1]) {
     const claims = { ...set.receipt, extensions: { critical: {}, optional: { "com.example/value": value } } };
-    assert.deepEqual(api.prepareSigning("receipt", "k", claims, set.parties[0].publicKey, set.revisionText), { ok: false, code: "signing_input_invalid" });
+    assert.deepEqual(api.prepareSigning("receipt", "k", claims, set.parties[0].publicKey, set.chain), { ok: false, code: "signing_input_invalid" });
   }
+});
+
+test("descriptor possession signs the final claims once per active key", () => {
+  const world = scopedSet("Ed25519");
+  const { issuer, restricted } = world;
+  const retired = scopeKey("Ed25519", "retired");
+  const claims = { ...world.descriptor, protocol_revision: 9,
+    verification_keys: [restricted.declaration, issuer.declaration, { ...retired.declaration, status: "retired" }] };
+  const request = api.descriptorPossessionSigningInputs(claims);
+  assert.ok(request.ok);
+  const digest = api.taggedDigest("party_descriptor_content", Buffer.from(api.canonical(claims)));
+  const keys = [issuer, restricted].sort((a, b) => a.thumbprint < b.thumbprint ? -1 : 1);
+  const possession_proofs = request.value.map((item, index) => {
+    const key = keys[index];
+    const transcript = Buffer.from("charter-agreement-protocol/descriptor-possession\0" + api.canonical({
+      descriptor_digest: digest, algorithm: "Ed25519", key_thumbprint: key.thumbprint,
+    }));
+    assert.deepEqual(item, {
+      purpose: "descriptor_possession", kind: "party_descriptor", protocol_revision: 9,
+      kid: key.kid, alg: "Ed25519", transcript,
+    });
+    return { key_thumbprint: key.thumbprint, signature: sign(null, transcript, key.privateKey).toString("base64url") };
+  });
+  const proven = { ...claims, possession_proofs };
+  const prepared = api.prepareSigning("descriptor", issuer.kid, proven, issuer.publicKey, null);
+  assert.ok(prepared.ok);
+  assert.equal(prepared.plan.request.purpose, "descriptor_continuity");
+  const transcript = prepared.plan.request.transcript;
+  prepared.plan.request.transcript.fill(0);
+  assert.deepEqual(prepared.plan.request.transcript, transcript);
+  assert.deepEqual(api.finishSigning(prepared.plan, sign(null, transcript, restricted.privateKey)), { ok: false, code: "signature_invalid" });
+  const finished = api.finishSigning(prepared.plan, sign(null, transcript, issuer.privateKey));
+  assert.ok(finished.ok);
+  const verified = api.verifyDescriptor(finished.compact);
+  assert.ok(verified.ok);
+  assert.equal(verified.facts.party_id, digest);
+  assert.equal(verified.facts.descriptor_digest, digest);
+  assert.equal(verified.facts.envelope_digest, api.taggedDigest("compact_envelope", Buffer.from(finished.compact)));
+  assert.deepEqual(api.descriptorDigest(finished.compact), { ok: true, digest });
+
+  const otherEnvelope = world.signAs("descriptor", proven, restricted);
+  const alternate = api.verifyDescriptor(otherEnvelope);
+  assert.ok(alternate.ok);
+  assert.equal(alternate.facts.descriptor_digest, digest);
+  assert.notEqual(alternate.facts.envelope_digest, verified.facts.envelope_digest);
+  assert.deepEqual(api.verifyDescriptorChain([finished.compact, otherEnvelope]),
+    { ok: false, code: "descriptor_chain_invalid" });
+
+  const retiredProof = { ...possession_proofs[0], key_thumbprint: retired.thumbprint };
+  for (const changed of [
+    { ...proven, possession_proofs: possession_proofs.slice(1) },
+    { ...proven, possession_proofs: [...possession_proofs].reverse() },
+    { ...proven, possession_proofs: [...possession_proofs, possession_proofs[0]] },
+    { ...proven, possession_proofs: [...possession_proofs, retiredProof] },
+    { ...proven, possession_proofs: possession_proofs.map((proof) => ({ ...proof, signature: Buffer.alloc(64).toString("base64url") })) },
+    { ...proven, effective_from: "2026-08-26T00:00:00Z" },
+  ]) {
+    // Re-sign the outer envelope so only the possession evidence is wrong.
+    const compact = world.signAs("descriptor", changed);
+    const error = { ok: false, code: "descriptor_possession_invalid" };
+    assert.deepEqual(api.verifyDescriptor(compact), error);
+    assert.deepEqual(api.decodePartyDescriptor(compact), error);
+    assert.deepEqual(api.decodeArtifact(compact), error);
+    assert.deepEqual(api.descriptorDigest(compact), error);
+    assert.deepEqual(api.prepareSigning("descriptor", issuer.kid, changed, issuer.publicKey, null), { ok: false, code: "signing_input_invalid" });
+  }
+});
+
+test("a promised descriptor can fork across revisions and each branch keeps its floor", () => {
+  const world = scopedSet("Ed25519");
+  const { issuer, restricted, signAs } = world;
+  const promise = api.descriptorNextKeyCommitment([issuer.declaration, restricted.declaration]);
+  assert.ok(promise.ok);
+  const genesis = signAs("descriptor", { ...world.descriptor, next_key_commitment: promise.value });
+  const first = api.verifyDescriptor(genesis);
+  assert.ok(first.ok);
+  const root = first.facts.descriptor_digest;
+  const claims = { ...world.descriptor, protocol_revision: 9, descriptor_number: 2,
+    party_id: root, prev_descriptor_digest: root, effective_from: "2026-08-26T00:00:00Z" };
+  const proofRequests = api.descriptorPossessionSigningInputs(claims);
+  assert.ok(proofRequests.ok);
+  const possession_proofs = proofRequests.value.map((request) => {
+    const key = request.kid === issuer.kid ? issuer : restricted;
+    return { key_thumbprint: key.thumbprint, signature: sign(null, request.transcript, key.privateKey).toString("base64url") };
+  });
+  const modern = signAs("descriptor", { ...claims, possession_proofs });
+  const legacy = signAs("descriptor", { ...claims, protocol_revision: 8 });
+  const modernFacts = api.verifyDescriptor(modern, first.facts, { descriptor_checkpoint: root });
+  const legacyFacts = api.verifyDescriptor(legacy, first.facts);
+  assert.ok(modernFacts.ok && legacyFacts.ok);
+  const modernDigest = modernFacts.facts.descriptor_digest;
+  const legacyDigest = legacyFacts.facts.descriptor_digest;
+
+  const lost = { ...claims, verification_keys: [issuer.declaration], signing_scopes: [] as typeof world.signingScopes };
+  const lostRequests = api.descriptorPossessionSigningInputs(lost);
+  assert.ok(lostRequests.ok);
+  const lostCompact = signAs("descriptor", { ...lost, possession_proofs: [{
+    key_thumbprint: issuer.thumbprint,
+    signature: sign(null, lostRequests.value[0].transcript, issuer.privateKey).toString("base64url"),
+  }] });
+  assert.deepEqual(api.verifyDescriptor(lostCompact, first.facts), { ok: false, code: "descriptor_commitment_mismatch" });
+
+  for (const compacts of [[genesis, modern, legacy], [legacy, genesis, modern]]) {
+    const fork = api.verifyDescriptorChain(compacts);
+    assert.ok(fork.ok);
+    assert.equal(fork.facts.topology, "forked");
+    assert.equal(fork.facts.fork_point, root);
+    assert.deepEqual(fork.facts.positions, { [root]: "superseded", [modernDigest]: "contested", [legacyDigest]: "contested" });
+    assert.deepEqual(fork.facts.branches, { [modernDigest]: modernDigest, [legacyDigest]: legacyDigest });
+  }
+  assert.deepEqual(api.verifyDescriptorChain([genesis, legacy], { descriptor_checkpoint: modernDigest }),
+    { ok: false, code: "descriptor_checkpoint_mismatch" });
+  const downgraded = signAs("descriptor", { ...claims, protocol_revision: 8, descriptor_number: 3, prev_descriptor_digest: modernDigest });
+  assert.deepEqual(api.verifyDescriptor(downgraded, modernFacts.facts), { ok: false, code: "descriptor_revision_downgrade" });
+  assert.deepEqual(api.verifyDescriptorChain([downgraded, modern, genesis]), { ok: false, code: "descriptor_revision_downgrade" });
+
+  const base = world.chain;
+  const common = api.verifyChain({ ...base, descriptors: [...base.descriptors, signAs("descriptor", {
+    ...world.descriptor, descriptor_number: 2, party_id: world.rootDigest, prev_descriptor_digest: world.rootDigest,
+  }), signAs("descriptor", {
+    ...world.descriptor, descriptor_number: 2, party_id: world.rootDigest, prev_descriptor_digest: world.rootDigest,
+    effective_from: "2026-08-27T00:00:00Z",
+  })] });
+  assert.ok(common.ok);
+  assert.equal(common.facts.descriptor_topology, "forked");
+  assert.deepEqual(common.facts.acceptedDigests, [world.revisionDigest]);
+
+  const peer = base.descriptors[1];
+  const branchRevision = api.canonical({ ...world.revision, parties: world.revision.parties.map((binding: { role: string; party_descriptor_digest: string }) =>
+    binding.role === "issuer" ? { ...binding, party_descriptor_digest: modernDigest } : binding) });
+  const revisionDigest = api.taggedDigest("charter_revision_content", Buffer.from(branchRevision));
+  const issuerVote = signAs("acceptance", { ...world.acceptance, charter_id: revisionDigest,
+    revision_digest: revisionDigest, party_descriptor_digest: modernDigest });
+  const peerVote = signAs("acceptance", { ...claimsOf(world.peerAcceptance), charter_id: revisionDigest,
+    revision_digest: revisionDigest }, world.acceptor);
+  const contested = api.verifyChain({
+    revisions: [branchRevision], descriptors: [genesis, modern, legacy, peer],
+    acceptances: [issuerVote, peerVote], terminations: [],
+  });
+  assert.ok(contested.ok);
+  assert.deepEqual(contested.facts.signedDigests, [revisionDigest]);
+  assert.deepEqual(contested.facts.acceptedDigests, []);
+  const vote = contested.facts.acceptances.find((one: { claims: { party_role: string } }) => one.claims.party_role === "issuer");
+  assert.equal(vote.credit, "uncredited");
+  assert.equal(vote.credit_reason, "descriptor_contested");
+});
+
+test("publication allows a bounded large compact for a possession history", () => {
+  const sample = mintedSet();
+  const root = sample.parties[0];
+  const keys = Array.from({ length: 8 }, (_, index) => {
+    const pair = generateKeyPairSync("ml-dsa-87");
+    return { privateKey: pair.privateKey, declaration: {
+      key_id: "key-" + index, algorithm: "ML-DSA-87", status: "active",
+      public_key: pair.publicKey.export({ format: "der", type: "spki" }).subarray(22).toString("base64url"),
+    } };
+  });
+  const claims = { ...root.claims, protocol_revision: 9, descriptor_number: 2,
+    party_id: root.digest, prev_descriptor_digest: root.digest, effective_from: "2026-08-27T00:00:00Z",
+    verification_keys: keys.map((key) => key.declaration) };
+  const requests = api.descriptorPossessionSigningInputs(claims);
+  assert.ok(requests.ok);
+  const possession_proofs = requests.value.map((request) => {
+    const key = keys.find((entry) => entry.declaration.key_id === request.kid)!;
+    const thumbprint = api.signerThumbprint(key.declaration);
+    assert.ok(thumbprint.ok);
+    return { key_thumbprint: thumbprint.value, signature: sign(null, request.transcript, key.privateKey).toString("base64url") };
+  });
+  const compact = rawCompact("descriptor", "k", { ...claims, possession_proofs }, "Ed25519", root.privateKey);
+  assert.ok(Buffer.byteLength(compact) > api.DEFAULT_LIMITS.max_string_bytes);
+  const digest = api.descriptorDigest(compact);
+  assert.ok(digest.ok);
+  const document = {
+    protocol_revision: 9, party_id: root.digest, current_descriptor_digest: root.digest,
+    next_descriptor_digest: digest.digest, descriptors: [root.compact, compact],
+  };
+  const encoded = api.encodeDescriptorPublication(document);
+  assert.ok(encoded.ok);
+  assert.ok(api.verifyDescriptorPublication(encoded.value, { party_id: root.digest, descriptor_checkpoint: digest.digest }).ok);
+  assert.deepEqual(api.verifyDescriptorPublication(encoded.value, { party_id: digest.digest }), { ok: false, code: "descriptor_party_mismatch" });
+  assert.deepEqual(api.verifyDescriptorPublication(encoded.value, { limits: { max_bytes: Buffer.byteLength(encoded.value) - 1 } }),
+    { ok: false, code: "limit_exceeded" });
+  assert.deepEqual(api.encodeDescriptorPublication({ ...document, protocol_revision: 8 }), { ok: false, code: "limit_exceeded" });
+  assert.deepEqual(api.verifyDescriptorPublication(api.canonical({ ...document, protocol_revision: 8 }),
+    { limits: { max_string_bytes: Buffer.byteLength(compact) } }), { ok: false, code: "descriptor_publication_invalid" });
+});
+
+test("receipt preparation refuses a proposed or absent revision while verification reports it", () => {
+  const world = mintedSet();
+  const draft = { ...world.revision, charter_id: world.digest, prev_revision_digest: world.digest, revision_number: 2 };
+  const draftText = api.canonical(draft);
+  const draftDigest = api.taggedDigest("charter_revision_content", Buffer.from(draftText));
+  const claims = { ...world.receipt, revision_number: 2, revision_digest: draftDigest };
+  const { publicKey, privateKey } = world.parties[0];
+  const compact = rawCompact("receipt", "k", claims, "Ed25519", privateKey);
+  for (const [chain, named] of [
+    [world.chain, "absent_above_head"],
+    [{ ...world.chain, revisions: [...world.chain.revisions, draftText] }, "proposed"],
+  ] as const) {
+    const verified = api.verifyReceipt(compact, chain);
+    assert.ok(verified.ok);
+    assert.equal(verified.facts.named_revision, named);
+    assert.equal(verified.facts.view_fork, "none");
+    assert.equal(verified.facts.deployment_digest_matched, false);
+    assert.deepEqual(api.prepareSigning("receipt", "k", claims, publicKey, chain), { ok: false, code: "signing_refused" });
+  }
+});
+
+test("receipt key provenance follows key material across labels and retirement", () => {
+  const set = mintedSet();
+  const original = set.parties[0];
+  const replacement = keyPair();
+  const rotated = rawCompact("descriptor", "k", {
+    ...original.claims, descriptor_number: 2, prev_descriptor_digest: original.digest, party_id: original.digest,
+    verification_keys: [
+      { key_id: "current", algorithm: "Ed25519", public_key: replacement.publicKey, status: "active" },
+      { ...original.claims.verification_keys[0], key_id: "archived", status: "retired" },
+    ],
+  }, "Ed25519", original.privateKey);
+  const rotation = api.descriptorDigest(rotated);
+  assert.ok(rotation.ok);
+  const compact = rawCompact("receipt", "k", set.receipt, "Ed25519", original.privateKey);
+  const result = api.verifyReceipt(compact, { ...set.chain, descriptors: [...set.chain.descriptors, rotated] });
+  assert.ok(result.ok);
+  const thumbprint = api.signerThumbprint(original.claims.verification_keys[0]);
+  assert.ok(thumbprint.ok);
+  assert.equal(result.facts.signing_key_thumbprint, thumbprint.value);
+  assert.deepEqual(result.facts.signing_key_descriptors, [
+    { descriptor_digest: original.digest, descriptor_position: "superseded", key_status: "active" },
+    { descriptor_digest: rotation.digest, descriptor_position: "head", key_status: "retired" },
+  ].sort((a, b) => a.descriptor_digest < b.descriptor_digest ? -1 : 1));
 });

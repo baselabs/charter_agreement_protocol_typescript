@@ -59,14 +59,15 @@ test("vendored certified corpus verifies green through the public API", () => {
 test("source and built CLIs find the certified corpus from any working directory", async () => {
   const { spawnSync } = await import("node:child_process");
   const scratch = mkdtempSync(join(tmpdir(), "cap-cli-"));
+  const { total_cases } = JSON.parse(readFileSync(join(here, "conformance", "index.json"), "utf8"));
   try {
     const reports = ["cli.ts", "dist/cli.js"].map((filename) => {
       const args = filename.endsWith(".ts") ? ["--experimental-strip-types", "--no-warnings"] : [];
       const run = spawnSync(process.execPath, [...args, join(here, filename)], { cwd: scratch, encoding: "utf8" });
       assert.equal(run.status, 0, run.stderr || run.stdout);
       const report = JSON.parse(run.stdout);
-      assert.equal(report.total, 932);
-      assert.equal(report.agreed, 932);
+      assert.equal(report.total, total_cases);
+      assert.equal(report.agreed, total_cases);
       assert.equal(report.disagreed, 0);
       return run.stdout;
     });
@@ -156,7 +157,7 @@ test("check-corpus.mjs accepts the vendored corpus and reports its digest", asyn
   const run = spawnSync(process.execPath, [join(here, "check-corpus.mjs"), join(here, "conformance")], { encoding: "utf8" });
   assert.equal(run.status, 0, run.stderr || run.stdout);
   const index = JSON.parse(readFileSync(join(here, "conformance", "index.json"), "utf8"));
-  assert.equal(index.total_cases, 932);
+  assert.deepEqual(Object.keys(index.applicability["receipt.decode"]).filter((name) => typeof index.applicability["receipt.decode"][name] === "number").sort(), ["invalid_encoding", "valid"]);
   assert.equal(run.stdout.trim(), index.corpus_digest);
   for (const surface of ["acceptance.verify", "termination.verify", "receipt.verify"]) {
     for (const name of ["profile_narrow_valid", "profile_algorithm_outside", "profile_revision_outside"]) {

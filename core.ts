@@ -20,13 +20,13 @@ export const CERTIFIED_REGISTRY_DIGEST = "sha-256:u754joyHGcLCTm1LYV2s6eHauUUdDf
 // key algorithm it verifies with. RFC 9864's fully-specified Ed25519 names
 // exactly the EdDSA-with-Ed25519-key operation, so both rows verify Ed25519.
 const ALG_ROWS = [
-  { name: "EdDSA", minProtocolRevision: 1, keyAlgorithm: "Ed25519", publicKeyBytes: 32, signatureBytes: 64 },
-  { name: "Ed25519", minProtocolRevision: 2, keyAlgorithm: "Ed25519", publicKeyBytes: 32, signatureBytes: 64 },
-  { name: "ML-DSA-44", minProtocolRevision: 3, keyAlgorithm: "ML-DSA-44", publicKeyBytes: 1312, signatureBytes: 2420 },
-  { name: "ML-DSA-65", minProtocolRevision: 3, keyAlgorithm: "ML-DSA-65", publicKeyBytes: 1952, signatureBytes: 3309 },
-  { name: "ML-DSA-87", minProtocolRevision: 3, keyAlgorithm: "ML-DSA-87", publicKeyBytes: 2592, signatureBytes: 4627 },
+  { name: "EdDSA", issuance: "verify_only" as const, minProtocolRevision: 1, keyAlgorithm: "Ed25519", publicKeyBytes: 32, signatureBytes: 64 },
+  { name: "Ed25519", issuance: "emit" as const, minProtocolRevision: 2, keyAlgorithm: "Ed25519", publicKeyBytes: 32, signatureBytes: 64 },
+  { name: "ML-DSA-44", issuance: "verify_only" as const, minProtocolRevision: 3, keyAlgorithm: "ML-DSA-44", publicKeyBytes: 1312, signatureBytes: 2420 },
+  { name: "ML-DSA-65", issuance: "emit" as const, minProtocolRevision: 3, keyAlgorithm: "ML-DSA-65", publicKeyBytes: 1952, signatureBytes: 3309 },
+  { name: "ML-DSA-87", issuance: "emit" as const, minProtocolRevision: 3, keyAlgorithm: "ML-DSA-87", publicKeyBytes: 2592, signatureBytes: 4627 },
 ];
-const ACCEPTED_PROTOCOL_REVISIONS = [1, 2, 3, 8];
+const ACCEPTED_PROTOCOL_REVISIONS = [1, 2, 3, 8, 9];
 
 // The per-artifact binding rule: EdDSA at any accepted revision, Ed25519
 // from revision 2, unknown revisions fail closed. Views mix revisions
@@ -38,6 +38,7 @@ function algBinds(alg: string, protocolRevision: number): boolean {
 
 const SEPARATORS = {
   signer_key: "charter-agreement-protocol/signer-key",
+  compact_envelope: "charter-agreement-protocol/compact-envelope",
   descriptor_next_keys: "charter-agreement-protocol/descriptor-next-keys",
   descriptor_publication_content: "charter-agreement-protocol/descriptor-publication-content",
   party_descriptor_content: "charter-agreement-protocol/party-descriptor-content",
@@ -58,7 +59,7 @@ const SURFACES = [
   "base64url.decode", "json.decode", "canonicalization.encode", "digest.hash",
   "schema.validate", "party_descriptor.verify", "descriptor_chain.verify", "descriptor_publication.verify",
   "charter_revision.decode", "acceptance.verify", "acceptance.equivocation",
-  "termination.verify", "chain.verify", "chain.verify_profile", "governing_revision", "receipt.verify", "receipt.inspect",
+  "termination.verify", "chain.verify", "chain.verify_profile", "governing_revision", "receipt.verify", "receipt.decode", "receipt.inspect",
   "signing.prepare",
 ];
 
@@ -87,6 +88,7 @@ const REQUIRED = {
   "json.decode": ["valid", "boundary_near", "exact_bound", "maximum_plus_one", "invalid_encoding", "invalid_type"],
   "party_descriptor.verify": ["valid", "signature_invalid", "invalid_encoding", "unknown_member", "invalid_constraint", "profile_narrow_valid", "profile_algorithm_outside", "profile_revision_outside", "invalid_type"],
   "receipt.verify": ["valid", "maximum_plus_one", "invalid_constraint", "signature_invalid", "unknown_member", "chain_fork", "terminated", "outcome_indeterminate", "extension_optional_roundtrip", "invalid_encoding", "extension_invalid", "profile_narrow_valid", "profile_algorithm_outside", "profile_revision_outside", "invalid_type"],
+  "receipt.decode": ["valid", "invalid_encoding"],
   "receipt.inspect": ["valid", "invalid_type", "invalid_constraint", "signature_invalid", "chain_fork", "terminated", "maximum_plus_one"],
   "schema.validate": ["valid", "invalid_type", "invalid_constraint", "invalid_cardinality", "unknown_member", "missing_required", "maximum_plus_one"],
   "signing.prepare": ["valid", "exact_bound", "maximum_plus_one", "invalid_type", "invalid_constraint", "chain_invalid", "profile_algorithm_outside", "profile_revision_outside"],
@@ -385,7 +387,10 @@ export function decodeJsonText(text: string, selected: Partial<Limits> = {}): Re
   }
   if (!validLimits(selected)) return fail("invalid_limits");
   if (typeof text !== "string") return fail("invalid_type");
-  const limits = { ...DEFAULT_LIMITS, ...selected };
+  return decodeBoundedJsonText(text, { ...DEFAULT_LIMITS, ...selected });
+}
+
+function decodeBoundedJsonText(text: string, limits: Limits): Result<CanonicalValue> {
   if (Buffer.byteLength(text) > limits.max_bytes) return fail("limit_exceeded");
   const value = readJsonValue(text, 0, limits);
   if (value.status === "need-character" || value.status === "syntax") return fail("invalid_syntax");
@@ -421,6 +426,13 @@ export type Limits = {
 };
 export type Profile = { algorithms?: string[]; revisions?: { min: number; max: number } };
 export type VerificationOptions = { limits?: Partial<Limits>; profile?: Profile };
+export type DescriptorVerificationOptions = VerificationOptions & { descriptor_checkpoint?: string };
+export type PublicationVerificationOptions = DescriptorVerificationOptions & { party_id?: string };
+export type ChainVerificationOptions = VerificationOptions & {
+  expect?: { head_digest?: string; min_revision_number?: number };
+};
+export type ObservationOptions = VerificationOptions & { observed_at?: string };
+type VerifierOptions = PublicationVerificationOptions & ChainVerificationOptions & ObservationOptions;
 
 export const DEFAULT_LIMITS: Readonly<Limits> = Object.freeze({
   max_bytes: 1_048_576,
@@ -530,6 +542,7 @@ function decodeJws(compact: unknown, limits: Limits = DEFAULT_LIMITS, expectedTy
   if (canonicalTextError(payloadValue.value, payloadBytes.value.toString())) return fail("non_canonical_bytes");
   if (!isRecord(payloadValue.value)) return fail("protected_header_invalid");
   const payload = payloadValue.value as AnyRecord;
+  if (payload.protocol_revision === 9 && header.typ !== "cap+party") return fail("protected_header_invalid");
   if (payload.protocol_revision === 8 && !["cap+party", "cap+acceptance", "cap+termination"].includes(header.typ)) return fail("protected_header_invalid");
   if (typeof payload.protocol_revision !== "number" || !Number.isInteger(payload.protocol_revision) || !algBinds(header.alg, payload.protocol_revision)) return fail("protected_header_invalid");
   const row = ALG_ROWS.find((one) => one.name === header.alg)!;
@@ -610,19 +623,6 @@ function strictEd25519Signature(signature: Buffer): boolean {
     decodeLittleEndian(signature.subarray(32)) < ED25519_SUBGROUP_ORDER;
 }
 
-function ed25519(rawKey: string, message: Buffer, signature: Buffer): boolean {
-  try {
-    const key = Buffer.from(rawKey, "base64url");
-    if (signature.length !== 64 || key.length !== 32) return false;
-    if (!strictEd25519Signature(signature)) return false;
-    const prefix = Buffer.from("302a300506032b6570032100", "hex");
-    const spki = createPublicKey({ key: Buffer.concat([prefix, key]), format: "der", type: "spki" });
-    return nodeVerifySignature(null, message, spki, signature);
-  } catch (_error) {
-    return false;
-  }
-}
-
 const ML_DSA_SPKI_PREFIXES = {
   "ML-DSA-44": Buffer.from("30820532300b06096086480165030403110382052100", "hex"),
   "ML-DSA-65": Buffer.from("308207b2300b0609608648016503040312038207a100", "hex"),
@@ -645,7 +645,7 @@ function mldsa(keyAlgorithm: string, rawKey: string, message: Buffer, signature:
 // Key resolution follows the registry: the kid-resolved active key's
 // algorithm must equal the envelope row's keyAlgorithm, and its decoded
 // byte length must equal the row's exact value.
-function keyMatchesRow(key: AnyRecord | undefined, row: any): boolean {
+function keyMatchesRow(key: AnyRecord | undefined, row: AlgRow): boolean {
   if (!key || key.algorithm !== row.keyAlgorithm || key.status !== "active") return false;
   return validPublicKey(key.public_key, row);
 }
@@ -656,6 +656,10 @@ function validPublicKey(rawKey: unknown, row: AlgRow): boolean {
     (row.keyAlgorithm !== "Ed25519" || strictEd25519Point(decoded.value));
 }
 
+function envelopeDigest(compact: string): string {
+  return taggedHash("compact_envelope", Buffer.from(compact));
+}
+
 function verifyDecodedJws(decoded: { header: Record<string, string>; payload: AnyRecord; signingInput: Buffer; signature: Buffer }, typ: string, keys: any[], settings: Settings = DEFAULT_SETTINGS): Result<null> {
   const admission = profileError(decoded.header.alg, decoded.payload.protocol_revision, settings);
   if (admission) return fail(admission);
@@ -663,14 +667,18 @@ function verifyDecodedJws(decoded: { header: Record<string, string>; payload: An
   if (!row || decoded.header.typ !== typ || typeof decoded.header.kid !== "string") return fail("signature_invalid");
   const key = keys.find((one) => one.key_id === decoded.header.kid && keyMatchesRow(one, row));
   if (!key) return fail("signature_invalid");
-  const bytes = Buffer.from(key.public_key, "base64url");
-  if (decoded.signature.length !== row.signatureBytes) return fail("signature_invalid");
-  if (row.keyAlgorithm === "Ed25519" && !strictEd25519Signature(decoded.signature)) return fail("signature_invalid");
+  return verifyRawSignature(decoded.signingInput, decoded.signature, key.public_key, row);
+}
+
+function verifyRawSignature(message: Buffer, signature: Buffer, publicKey: string, row: AlgRow): Result<null> {
+  const bytes = Buffer.from(publicKey, "base64url");
+  if (signature.length !== row.signatureBytes) return fail("signature_invalid");
+  if (row.keyAlgorithm === "Ed25519" && !strictEd25519Signature(signature)) return fail("signature_invalid");
   if (!runtimeSupportsAlgorithm(row.keyAlgorithm)) return fail("algorithm_unsupported_on_substrate");
   try {
     const prefix = row.keyAlgorithm === "Ed25519" ? Buffer.from("302a300506032b6570032100", "hex") : ML_DSA_SPKI_PREFIXES[row.keyAlgorithm as keyof typeof ML_DSA_SPKI_PREFIXES];
     const spki = createPublicKey({ key: Buffer.concat([prefix, bytes]), format: "der", type: "spki" });
-    const verified = nodeVerifySignature(null, decoded.signingInput, spki, decoded.signature);
+    const verified = nodeVerifySignature(null, message, spki, signature);
     return verified ? ok(null) : fail("signature_invalid");
   } catch (_error) {
     return fail(runtimeSupportsAlgorithm(row.keyAlgorithm) ? "signature_invalid" : "algorithm_unsupported_on_substrate");
@@ -678,38 +686,34 @@ function verifyDecodedJws(decoded: { header: Record<string, string>; payload: An
 }
 
 type DecodedJws = Extract<ReturnType<typeof decodeJws>, { ok: true }>["value"];
-type PreparedArtifact<F extends AnyRecord = AnyRecord> = { decoded: DecodedJws; keys: AnyRecord[]; holderKeys?: AnyRecord[]; facts: F; missingKeyCode: string; unnamed: boolean; scopeStatus: ScopeStatus };
+type PreparedArtifact<F extends AnyRecord = AnyRecord> = { decoded: DecodedJws; keys: AnyRecord[]; holderKeys?: AnyRecord[]; facts: F; missingKeyCode: string; scopeStatus: ScopeStatus };
 
-function preparedArtifact<F extends AnyRecord>(decoded: DecodedJws, keys: AnyRecord[], facts: F, missingKeyCode: string, unnamed = false, scopeStatus: ScopeStatus = facts.scope_status ?? "not_required"): Result<PreparedArtifact<F>> {
-  return ok({ decoded, keys: keys.filter((key) => key.key_id === decoded.header.kid && key.status === "active"), facts, missingKeyCode, unnamed, scopeStatus });
+function preparedArtifact<F extends AnyRecord>(decoded: DecodedJws, keys: AnyRecord[], facts: F, missingKeyCode: string, scopeStatus: ScopeStatus = facts.scope_status ?? "not_required"): Result<PreparedArtifact<F>> {
+  return ok({ decoded, keys: keys.filter((key) => key.key_id === decoded.header.kid && key.status === "active"), facts, missingKeyCode, scopeStatus });
 }
 
 function finishPreparedArtifact<F extends AnyRecord>(prepared: Result<PreparedArtifact<F>>, settings: Settings): Result<F> {
   if (!prepared.ok) return prepared;
-  const { decoded, keys, facts, missingKeyCode, unnamed } = prepared.value;
-  if (unnamed) return ok(facts);
+  const { decoded, keys, facts, missingKeyCode, scopeStatus } = prepared.value;
   if (keys.length === 0) return fail(missingKeyCode);
-  if (decoded.header.typ !== "cap+receipt") {
-    const signature = verifyDecodedJws(decoded, decoded.header.typ, keys, settings);
-    if (!signature.ok) return signature;
-    if (decoded.header.typ === "cap+party" && prepared.value.scopeStatus === "outside") return fail("descriptor_chain_invalid");
-    return ok(facts);
-  }
-  const verified = verifiedReceiptKey(prepared.value, settings);
-  return verified.ok ? ok(facts) : verified;
+  const signature = verifyDecodedJws(decoded, decoded.header.typ, keys, settings);
+  if (!signature.ok) return signature;
+  if (decoded.header.typ === "cap+party" && scopeStatus === "outside") return fail("descriptor_chain_invalid");
+  return ok(facts);
 }
 
 function verifiedReceiptKey(prepared: PreparedArtifact, settings: Settings): Result<AnyRecord> {
   const { decoded, keys } = prepared;
   const candidates = keys.map((key) => ({ key, result: verifyDecodedJws(decoded, "cap+receipt", [key], settings) }));
-  const verifiedPublicKeys = new Set(candidates.filter((one) => one.result.ok).map((one) => one.key.public_key));
-  if (verifiedPublicKeys.size !== 1) {
+  const verified = candidates.filter((one) => one.result.ok);
+  if (verified.length !== 1) {
     const diagnostic = candidates.find((one) => !one.result.ok && ["algorithm_outside_profile", "revision_outside_profile", "algorithm_unsupported_on_substrate"].includes(one.result.code));
-    return fail(verifiedPublicKeys.size === 0 && diagnostic && !diagnostic.result.ok ? diagnostic.result.code : "signature_invalid");
+    return fail(verified.length === 0 && diagnostic && !diagnostic.result.ok ? diagnostic.result.code : "signature_invalid");
   }
   const holders = prepared.holderKeys ?? keys;
-  return holders.some((key) => verifiedPublicKeys.has(key.public_key))
-    ? ok(candidates.find((one) => one.result.ok)!.key) : fail("receipt_claims_mismatch");
+  const key = verified[0].key;
+  return holders.some((holder) => holder.public_key === key.public_key && holder.algorithm === key.algorithm)
+    ? ok(key) : fail("receipt_claims_mismatch");
 }
 
 const TIMESTAMP_GRAMMAR = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?Z$/;
@@ -733,6 +737,19 @@ function parseTimestamp(value: unknown): { ticks: number; fraction: string } | n
   const days = Math.floor(utc / 86400000);
   const base = days * 86400 + hour * 3600 + minute * 60 + Math.min(second, 59);
   return { ticks: base * 2 + (second === 60 ? 1 : 0), fraction: (match[7] || "").replace(/0+$/, "") };
+}
+
+function observation(options: ObservationOptions): Result<ReturnType<typeof parseTimestamp>> {
+  if (!Object.hasOwn(options, "observed_at")) return ok(null);
+  const value = options.observed_at;
+  const parsed = typeof value === "string" && Buffer.byteLength(value) <= 64 ? parseTimestamp(value) : null;
+  return parsed ? ok(parsed) : fail("invalid_type");
+}
+
+function issuerTimeOrdering(issued: string, observed: ReturnType<typeof parseTimestamp>): "before" | "equal" | "after" | null {
+  if (!observed) return null;
+  const order = compareTimestamps(parseTimestamp(issued)!, observed);
+  return order < 0 ? "before" : order > 0 ? "after" : "equal";
 }
 
 function compareTimestamps(left: { ticks: number; fraction: string }, right: { ticks: number; fraction: string }): number {
@@ -760,7 +777,7 @@ function prepareDecodedDescriptor(
   decoded: DecodedDescriptorEnvelope,
   predecessor: PreviousDescriptor | null,
   settings: Settings,
-  digest = taggedHash("party_descriptor_content", decoded.payloadBytes),
+  digest = descriptorContentDigest(decoded),
 ) {
   const { payload } = decoded;
   const keys = predecessor ? predecessor.payload.verification_keys : payload.verification_keys;
@@ -770,6 +787,7 @@ function prepareDecodedDescriptor(
   } else if (!predecessor || payload.prev_descriptor_digest !== predecessor.digest || payload.descriptor_number !== predecessor.payload.descriptor_number + 1 || payload.party_id !== (predecessor.payload.party_id ?? predecessor.digest)) {
     return fail("descriptor_chain_invalid");
   }
+  if (predecessor?.payload.protocol_revision === 9 && payload.protocol_revision < 9) return fail("descriptor_revision_downgrade");
   // The envelope is admitted before its kid is looked up, as in the
   // reference, so an out-of-profile artifact whose kid names no key reports
   // the profile code. Acceptances and terminations do the same.
@@ -777,16 +795,58 @@ function prepareDecodedDescriptor(
   if (descriptorAdmission) return fail(descriptorAdmission);
   const promise = predecessor?.payload.next_key_commitment;
   if (promise !== undefined &&
-      (payload.protocol_revision !== 8 || !equalDigest(promise, commitmentDigest(payload.verification_keys)))) {
+      (![8, 9].includes(payload.protocol_revision) || !equalDigest(promise, commitmentDigest(payload.verification_keys)))) {
     return fail("descriptor_commitment_mismatch");
   }
   if (!parseTimestamp(payload.effective_from)) {
     return fail("timestamp_invalid");
   }
-  const facts = factsRecord({ ...decoded, digest, compact, lineage: [compact, ...(predecessor?.lineage ?? [])], protocol_revision: payload.protocol_revision, alg: decoded.header.alg });
+  const proofs = verifyPossession(payload, digest, settings.profile);
+  if (!proofs.ok) return proofs;
+  const facts = factsRecord({ ...decoded, digest, envelope_digest: envelopeDigest(compact), compact, lineage: [compact, ...(predecessor?.lineage ?? [])], protocol_revision: payload.protocol_revision, alg: decoded.header.alg });
   const scopeStatus = predecessor?.payload.signing_scopes === undefined ? "not_required" :
     scopeForKey(predecessor.payload, decoded.header.kid, null, "descriptor").scope_status;
-  return preparedArtifact(decoded, keys, facts, "descriptor_key_invalid", false, scopeStatus);
+  return preparedArtifact(decoded, keys, facts, "descriptor_key_invalid", scopeStatus);
+}
+
+function descriptorContentDigest(decoded: DecodedJws): string {
+  if (decoded.payload.protocol_revision !== 9) return taggedHash("party_descriptor_content", decoded.payloadBytes);
+  return possessionContentDigest(decoded.payload);
+}
+
+function possessionContentDigest(payload: AnyRecord): string {
+  const claims = { ...payload };
+  delete claims.possession_proofs;
+  return taggedHash("party_descriptor_content", Buffer.from(canonical(claims)));
+}
+
+function possessionKeys(payload: AnyRecord): { thumbprint: string; key: AnyRecord }[] {
+  return payload.verification_keys.filter((key: AnyRecord) => key.status === "active")
+    .map((key: AnyRecord) => ({ thumbprint: keyThumbprint(key), key }))
+    .sort((a: { thumbprint: string }, b: { thumbprint: string }) => a.thumbprint < b.thumbprint ? -1 : a.thumbprint > b.thumbprint ? 1 : 0);
+}
+
+function possessionTranscript(descriptorDigest: string, thumbprint: string, algorithm: string): Buffer {
+  return Buffer.from("charter-agreement-protocol/descriptor-possession\0" +
+    canonical({ descriptor_digest: descriptorDigest, algorithm, key_thumbprint: thumbprint }));
+}
+
+function verifyPossession(payload: AnyRecord, digest: string, profile: ParsedProfile): Result<null> {
+  if (payload.protocol_revision !== 9) return ok(null);
+  const keys = possessionKeys(payload);
+  const proofs = payload.possession_proofs;
+  if (proofs.length !== keys.length || keys.some(({ thumbprint }, i) => proofs[i].key_thumbprint !== thumbprint)) {
+    return fail("descriptor_possession_invalid");
+  }
+  for (const [i, { thumbprint, key }] of keys.entries()) {
+    if (!profile.algorithms.includes(key.algorithm)) return fail("algorithm_outside_profile");
+    const row = ALG_ROWS.find((candidate) => candidate.name === key.algorithm)!;
+    const signature = strictBase64url(proofs[i].signature);
+    if (!signature.ok || !validPublicKey(key.public_key, row)) return fail("descriptor_possession_invalid");
+    const result = verifyRawSignature(possessionTranscript(digest, thumbprint, key.algorithm), signature.value, key.public_key, row);
+    if (!result.ok) return result.code === "algorithm_unsupported_on_substrate" ? result : fail("descriptor_possession_invalid");
+  }
+  return ok(null);
 }
 
 function equalDigest(left: string, right: string): boolean {
@@ -848,8 +908,9 @@ function keyGrammarError(payload: AnyRecord): string | null {
     if (!one || typeof one !== "object" || typeof one.algorithm !== "string" || typeof one.public_key !== "string") {
       return "nested_invalid";
     }
-    const row = ALG_ROWS.find((candidate) => candidate.keyAlgorithm === one.algorithm);
+    const row = ALG_ROWS.find((candidate) => candidate.name === one.algorithm && candidate.keyAlgorithm === one.algorithm);
     if (!row) return "nested_invalid";
+    if (payload.protocol_revision === 9 && row.issuance !== "emit") return "descriptor_invalid";
     const bytes = Buffer.from(one.public_key, "base64url");
     if (bytes.length !== row.publicKeyBytes || bytes.toString("base64url") !== one.public_key) {
       return "descriptor_invalid";
@@ -862,14 +923,25 @@ function keyGrammarError(payload: AnyRecord): string | null {
   return null;
 }
 
-function descriptorChain(compacts: string[], settings: Settings = DEFAULT_SETTINGS) {
+type DescriptorPosition = "head" | "superseded" | "contested";
+
+function checkpointOption(options: DescriptorVerificationOptions): Result<string | undefined> {
+  if (!Object.hasOwn(options, "descriptor_checkpoint")) return ok(undefined);
+  return validTaggedDigest(options.descriptor_checkpoint) ? ok(options.descriptor_checkpoint) : fail("invalid_type");
+}
+
+function checkCheckpoint(checkpoint: string | undefined, digests: Iterable<string>): Result<null> {
+  return checkpoint === undefined || new Set(digests).has(checkpoint) ? ok(null) : fail("descriptor_checkpoint_mismatch");
+}
+
+function descriptorChain(compacts: string[], settings: Settings = DEFAULT_SETTINGS, checkpoint?: string) {
   if (!Array.isArray(compacts) || compacts.length === 0) return fail("descriptor_chain_invalid");
   if (compacts.length > settings.limits.max_artifact_set_items) return fail("limit_exceeded");
   const entries = [];
   for (const compact of compacts) {
     const decoded = decodeJws(compact, settings.limits, "cap+party");
     if (!decoded.ok || descriptorClaimsError(decoded.value.payload)) return fail("descriptor_chain_invalid");
-    entries.push({ compact, digest: taggedHash("party_descriptor_content", decoded.value.payloadBytes), payload: decoded.value.payload });
+    entries.push({ compact, digest: descriptorContentDigest(decoded.value), payload: decoded.value.payload });
   }
   const roots = entries.filter((entry) => entry.payload.descriptor_number === 1);
   if (roots.length !== 1 || new Set(entries.map((entry) => entry.digest)).size !== entries.length) return fail("descriptor_chain_invalid");
@@ -893,17 +965,33 @@ function descriptorChain(compacts: string[], settings: Settings = DEFAULT_SETTIN
     for (const result of results.reverse()) if (result.ok) pending.push(result.value);
   }
   if (descriptors.length !== entries.length) return fail("descriptor_chain_invalid");
-  const siblings = [...children.values()].filter((group) => group.length > 1).flat().map((entry) => entry.digest);
-  const fork = siblings.length > 0;
+  const pinned = checkCheckpoint(checkpoint, descriptors.map((entry) => entry.digest));
+  if (!pinned.ok) return pinned;
+  const splits = [...children].filter(([, group]) => group.length > 1);
+  const siblings = splits.flatMap(([, group]) => group.map((entry) => entry.digest));
   descriptors.sort((a, b) => a.payload.descriptor_number - b.payload.descriptor_number ||
     (a.digest < b.digest ? -1 : a.digest > b.digest ? 1 : 0));
-  const positions = Object.fromEntries(descriptors.map((one) => [one.digest, fork ? "contested" : (children.has(one.digest) ? "superseded" : "head")]));
-  for (const descriptor of descriptors) Object.assign(descriptor, { descriptor_position: positions[descriptor.digest] });
-  const fork_evidence = fork ? factsRecord({ kind: "sibling_descriptors", sibling_descriptors: [...new Set(siblings)].sort() }) : null;
-  return ok(factsRecord({ descriptors, topology: fork ? "forked" : "linear", positions, siblingDescriptors: [...new Set(siblings)].sort(), fork_evidence }));
+  const splitParents = new Set(splits.map(([digest]) => digest));
+  const forkPoint = descriptors.find((entry) => splitParents.has(entry.digest))?.digest ?? null;
+  const branches: Record<string, string> = {};
+  const positions: Record<string, DescriptorPosition> = {};
+  const positioned = descriptors.map((descriptor) => {
+    const parent = descriptor.payload.prev_descriptor_digest;
+    const branchId = forkPoint && parent === forkPoint ? descriptor.digest : branches[parent] ?? null;
+    if (branchId) branches[descriptor.digest] = branchId;
+    const position = branchId ? "contested" : children.has(descriptor.digest) ? "superseded" : "head";
+    positions[descriptor.digest] = position;
+    return { ...descriptor, descriptor_position: position, branch_id: branchId };
+  });
+  const siblingDescriptors = [...new Set(siblings)].sort();
+  const fork_evidence = forkPoint ? factsRecord({ kind: "sibling_descriptors", sibling_descriptors: siblingDescriptors }) : null;
+  return ok(factsRecord({ descriptors: positioned, topology: forkPoint ? "forked" : "linear", positions, siblingDescriptors, fork_evidence, fork_point: forkPoint, branches }));
 }
 
 function historyFailure(codes: string[]): Result<never> {
+  for (const code of ["descriptor_revision_downgrade", "descriptor_possession_invalid"]) {
+    if (codes.every((candidate) => candidate === code)) return fail(code);
+  }
   const ordered = ["algorithm_outside_profile", "revision_outside_profile", "algorithm_unsupported_on_substrate"];
   if (codes.some((code) => !ordered.includes(code))) return fail("descriptor_chain_invalid");
   return fail(ordered.find((code) => codes.includes(code))!);
@@ -917,7 +1005,7 @@ function descriptorViews(compacts: string[], settings: Settings = DEFAULT_SETTIN
     if (!decoded.ok) return decoded;
     const shape = descriptorClaimsError(decoded.value.payload);
     if (shape) return fail(shape);
-    const id = decoded.value.payload.party_id ?? taggedHash("party_descriptor_content", decoded.value.payloadBytes);
+    const id = decoded.value.payload.party_id ?? descriptorContentDigest(decoded.value);
     groups.set(id, [...(groups.get(id) ?? []), compact]);
   }
   if (groups.size < 2) return fail("chain_invalid");
@@ -1110,6 +1198,14 @@ const COMMITTED_DESCRIPTOR_SCHEMA = [
       { name: "artifact_kinds", type: "array", required: true, cardinality: [0, 4] },
     ], [0, 32]),
   ], [0, 64]), required: false },
+];
+const POSSESSION_CLAIMS_SCHEMA = COMMITTED_DESCRIPTOR_SCHEMA.map((rule) => rule.name === "protocol_revision"
+  ? field("protocol_revision", "integer", integerRange(9, 9)) : rule);
+const POSSESSION_DESCRIPTOR_SCHEMA = [
+  ...POSSESSION_CLAIMS_SCHEMA,
+  nestedField("possession_proofs", "array", [
+    digestField("key_thumbprint"), field("signature", "string", stringBytes(1, 6170)),
+  ], [1, 32]),
 ];
 const ACCEPTANCE_SCHEMA: FieldRule[] = [
   field("protocol_revision", "integer", integerRange(1, 3)), digestField("charter_id"),
@@ -1322,7 +1418,7 @@ function prepareAcceptance(compact: string, revision: RevisionRecord, chain: { d
   const acceptanceAdmission = profileError(decoded.value.header.alg, claims.protocol_revision, settings);
   if (acceptanceAdmission) return fail(acceptanceAdmission);
   const scope = scopeForKey(descriptor.payload, decoded.value.header.kid, claims.party_role, "acceptance");
-  const facts = factsRecord({ claims, digest: taggedHash("acceptance_content", decoded.value.payloadBytes), descriptorPosition: chain.positions[claims.party_descriptor_digest], protocol_revision: claims.protocol_revision, alg: decoded.value.header.alg, ...scope });
+  const facts = factsRecord({ claims, digest: taggedHash("acceptance_content", decoded.value.payloadBytes), envelope_digest: envelopeDigest(compact), descriptorPosition: chain.positions[claims.party_descriptor_digest], protocol_revision: claims.protocol_revision, alg: decoded.value.header.alg, ...scope });
   return preparedArtifact(decoded.value, descriptor.payload.verification_keys, facts, "acceptance_invalid");
 }
 
@@ -1332,7 +1428,7 @@ function acceptanceFromCompact(compact: string, revision: RevisionRecord, chain:
 
 type ChainAcceptance = Extract<ReturnType<typeof acceptanceFromCompact>, { ok: true }>["value"] & {
   credit: "not_required" | "uncredited";
-  credit_reason: ParticipationReason | "signer_outside_scope" | null;
+  credit_reason: ParticipationReason | "signer_outside_scope" | "descriptor_contested" | null;
 };
 
 function prepareTermination(compact: string, revision: { value: AnyRecord; digest: string }, chain: { descriptors: { digest: string; payload: AnyRecord }[]; positions: Record<string, string> }, settings: Settings = DEFAULT_SETTINGS) {
@@ -1350,7 +1446,7 @@ function prepareTermination(compact: string, revision: { value: AnyRecord; diges
   const terminationAdmission = profileError(decoded.value.header.alg, claims.protocol_revision, settings);
   if (terminationAdmission) return fail(terminationAdmission);
   const scope = scopeForKey(descriptor.payload, decoded.value.header.kid, claims.party_role, "termination");
-  const facts = factsRecord({ claims, digest: taggedHash("termination_content", decoded.value.payloadBytes), descriptorPosition: chain.positions[claims.party_descriptor_digest], protocol_revision: claims.protocol_revision, alg: decoded.value.header.alg, ...scope });
+  const facts = factsRecord({ claims, digest: taggedHash("termination_content", decoded.value.payloadBytes), envelope_digest: envelopeDigest(compact), descriptorPosition: chain.positions[claims.party_descriptor_digest], protocol_revision: claims.protocol_revision, alg: decoded.value.header.alg, ...scope });
   return preparedArtifact(decoded.value, descriptor.payload.verification_keys, facts, "termination_invalid");
 }
 
@@ -1455,6 +1551,7 @@ export function algorithmRegistryDigest(): string {
       row.name,
       Object.fromEntries([
         ["name", row.name],
+        ["issuance", row.issuance],
         ["min_protocol_revision", row.minProtocolRevision],
         ["key_algorithm", row.keyAlgorithm],
         ["public_key_bytes", row.publicKeyBytes],
@@ -1579,7 +1676,7 @@ function revisionAssent(revision: RevisionRecord, matches: AnyRecord[], inherite
   return { quorum, missing };
 }
 
-function chainFromInput(input: AnyRecord, settings: Settings = DEFAULT_SETTINGS): Result<{ descriptors: any; revisions: any[]; acceptances: any[]; terminations: any[]; accepted: any[]; acceptedDigests: string[]; signedDigests: string[]; supersededDigests: string[]; topology: string; charterId: string; assignmentStatuses: Record<string, { status: string; missingAssentRoles: string[] }> }> {
+function chainFromInput(input: AnyRecord, settings: Settings = DEFAULT_SETTINGS): Result<{ descriptors: any; revisions: any[]; acceptances: any[]; terminations: any[]; accepted: any[]; acceptedDigests: string[]; signedDigests: string[]; supersededDigests: string[]; topology: string; descriptor_topology: "linear" | "forked"; charterId: string; assignmentStatuses: Record<string, { status: string; missingAssentRoles: string[] }> }> {
   if (!isRecord(input)) return fail("invalid_type");
   const snapshot = copyChainArtifacts(input, settings.limits);
   if (!snapshot.ok) return snapshot;
@@ -1637,7 +1734,7 @@ function chainFromInput(input: AnyRecord, settings: Settings = DEFAULT_SETTINGS)
     const { revision, chain } = routed.value;
     const verified = acceptanceFromCompact(compact, revision, chain, settings);
     if (!verified.ok) return verified;
-    acceptances.push({ ...verified.value, credit: "not_required", credit_reason: null });
+    acceptances.push({ ...verified.value, credit: "not_required", credit_reason: verified.value.descriptorPosition === "contested" ? "descriptor_contested" : null });
   }
   const coordinates = new Set(acceptances.map(({ claims }) =>
     `${claims.revision_digest}\0${claims.party_descriptor_digest}\0${claims.party_role}`));
@@ -1662,7 +1759,7 @@ function chainFromInput(input: AnyRecord, settings: Settings = DEFAULT_SETTINGS)
     const predecessorRule = previous ?? rawPrevious;
     const matches = votesByRevision.get(revision.digest) ?? [];
     for (const vote of matches) {
-      const reason = acceptanceParticipationReason(vote.claims, revision, predecessorRule) ??
+      const reason = vote.credit_reason ?? acceptanceParticipationReason(vote.claims, revision, predecessorRule) ??
         (vote.scope_status === "outside" ? "signer_outside_scope" : null);
       if (reason !== null) {
         vote.credit = "uncredited";
@@ -1672,7 +1769,7 @@ function chainFromInput(input: AnyRecord, settings: Settings = DEFAULT_SETTINGS)
     const assigning = replacements(value).length > 0;
     // Ordinary assignment assent is required from every party. The rules
     // select the quorum roles, and an outside key supplies neither vote.
-    const credited = matches.filter((vote) => vote.scope_status !== "outside" &&
+    const credited = matches.filter((vote) => vote.credit_reason !== "descriptor_contested" && vote.scope_status !== "outside" &&
       (vote.credit !== "uncredited" || (assigning && vote.claims.replacement_role === undefined)));
     const signature = revisionAssent(revision, matches, predecessorRule);
     if (signature.quorum && signature.missing.length === 0) signed.add(revision.digest);
@@ -1724,7 +1821,7 @@ function chainFromInput(input: AnyRecord, settings: Settings = DEFAULT_SETTINGS)
   };
   const linear = heads.length === 1 && ancestryCovers(heads[0].digest);
   const topology = active.length > 0 && !linear ? "forked" : "linear";
-  return ok(factsRecord({ descriptors: descriptors.value, revisions, acceptances, terminations, accepted, acceptedDigests: [...acceptedSet].sort(), signedDigests: [...signed].sort(), supersededDigests: [...superseded].sort(), topology, charterId, assignmentStatuses }));
+  return ok(factsRecord({ descriptors: descriptors.value, revisions, acceptances, terminations, accepted, acceptedDigests: [...acceptedSet].sort(), signedDigests: [...signed].sort(), supersededDigests: [...superseded].sort(), topology, descriptor_topology: descriptors.value.topology === "forked" ? "forked" : "linear", charterId, assignmentStatuses }));
 }
 
 // Both set verification and pre-sign checks route through this lookup.
@@ -1793,9 +1890,12 @@ function selectGoverning(chain: any, at: { ticks: number; fraction: string }): s
   return covers ? head : "contested";
 }
 
-function projectReceipt(claims: AnyRecord, chain: any, governingDigest: string) {
-  const claimedRevision = chain.accepted.find((one: any) => one.digest === claims.revision_digest);
-  const governingMatch = governingDigest === "contested" ? "undetermined" :
+export type NamedRevision = "accepted" | "proposed" | "absent_at_or_below_head" | "absent_above_head";
+
+function projectReceipt(claims: AnyRecord, chain: ChainView, governingDigest: string) {
+  const claimedRevision = chain.revisions.find((one) => one.digest === claims.revision_digest);
+  const viewFork: "forked" | "none" = chain.topology === "forked" ? "forked" : "none";
+  const governingMatch: ReceiptFacts["governing_match"] = governingDigest === "contested" ? "undetermined" :
     (governingDigest === claims.revision_digest ? "match" : "mismatch");
 
   if (claimedRevision) {
@@ -1811,8 +1911,8 @@ function projectReceipt(claims: AnyRecord, chain: any, governingDigest: string) 
       roles.has(claims.issuing_party_role) && roles.has(claims.agent_party_role) &&
       deploymentMatched;
 
-    const chainConflict = chain.topology === "forked" ? "fork_evidenced" : "none";
-    return recognized ? ok({ governingMatch, chainConflict, deploymentMatched: true }) :
+    const namedRevision: NamedRevision = chain.acceptedDigests.includes(claimedRevision.digest) ? "accepted" : "proposed";
+    return recognized ? ok({ governingMatch, viewFork, namedRevision, deploymentMatched: namedRevision === "accepted" }) :
       fail("receipt_claims_mismatch");
   }
 
@@ -1822,9 +1922,8 @@ function projectReceipt(claims: AnyRecord, chain: any, governingDigest: string) 
   if (!recognized) return fail("receipt_claims_mismatch");
 
   const acceptedHead = Math.max(0, ...chain.accepted.map((one: any) => one.value.revision_number));
-  const chainConflict = chain.topology === "forked" || claims.revision_number <= acceptedHead ?
-    "fork_evidenced" : "none";
-  return ok({ governingMatch, chainConflict, deploymentMatched: false });
+  const namedRevision: NamedRevision = claims.revision_number <= acceptedHead ? "absent_at_or_below_head" : "absent_above_head";
+  return ok({ governingMatch, viewFork, namedRevision, deploymentMatched: false });
 }
 
 function roleDescriptor(revision: RevisionRecord, role: string): string | undefined {
@@ -1847,8 +1946,8 @@ function latestAssignmentRevision(chain: ChainView, role: string, at: NonNullabl
 }
 
 function receiptSigningKeys(
-  chain: ChainView, claimedRevision: RevisionRecord | undefined, claims: AnyRecord, governingDigest: string,
-) {
+  chain: ChainView, claimedRevision: RevisionRecord | undefined, claims: AnyRecord, governingDigest: string, kid: string,
+): { keys: AnyRecord[]; holderKeys: AnyRecord[]; holderMatch: ReceiptFacts["holder_match"]; scopeDescriptor: AnyRecord | undefined } {
   const role = claims.issuing_party_role;
   const revisions = claimedRevision ? [claimedRevision] : chain.accepted;
   const findDescriptor = (digest: string | undefined) =>
@@ -1859,7 +1958,8 @@ function receiptSigningKeys(
   });
   const keysFrom = (sources: typeof descriptors) => {
     const keys: AnyRecord[] = sources.flatMap((descriptor) => descriptor.payload.verification_keys);
-    return [...new Map(keys.map((key) => [canonical(key), key])).values()];
+    const candidates = keys.filter((key) => key.key_id === kid && key.status === "active");
+    return [...new Map(candidates.map((key) => [keyThumbprint(key), key])).values()];
   };
   const keys = keysFrom(descriptors);
   const scopeDescriptor: AnyRecord | undefined = claimedRevision ? descriptors[0]?.payload : undefined;
@@ -1882,59 +1982,34 @@ function receiptSigningKeys(
 type RevisionRecord = { value: AnyRecord; bytes: Buffer; digest: string };
 type ChainView = Extract<ReturnType<typeof chainFromInput>, { ok: true }>["value"];
 
-// Verification against a bare revision leaves signature and governance
-// unchecked. Revision 8 also leaves ownership unchecked and requires a
-// chain view during signing preparation.
-type ReceiptContext = { kind: "chain"; chain: ChainView } | { kind: "revision"; revision: RevisionRecord };
+function decodeReceiptEnvelope(compact: unknown, limits: Limits): Result<DecodedJws> {
+  if (typeof compact !== "string") return fail("invalid_type");
+  const decoded = decodeJws(compact, limits, "cap+receipt");
+  if (!decoded.ok) return decoded;
+  const error = receiptGrantError(decoded.value.payload) ?? receiptTimingError(decoded.value.payload);
+  return error ? fail(error) : decoded;
+}
 
-function prepareReceipt(compact: string, context: ReceiptContext, settings: Settings = DEFAULT_SETTINGS) {
-  const revisionOnly = context.kind === "revision";
-  const chain = context.kind === "chain" ? context.chain : { accepted: [context.revision], charterId: context.revision.value.charter_id || context.revision.digest };
-  const decoded = decodeJws(compact, settings.limits, "cap+receipt");
+function prepareReceipt(compact: string, chain: ChainView, settings: Settings) {
+  const decoded = decodeReceiptEnvelope(compact, settings.limits);
   if (!decoded.ok) return decoded;
   const claims = decoded.value.payload;
-  const receiptShape = receiptGrantError(claims);
-  if (receiptShape) return fail(receiptShape);
-  const claimedRevision = chain.accepted.find((one: any) => one.digest === claims.revision_digest);
-  const receiptTiming = receiptTimingError(claims);
-  if (receiptTiming) return fail(receiptTiming);
-  const governingDigest = context.kind === "revision" ? "contested" : governing(context.chain, parseTimestamp(claims.occurred_at)!);
+  const claimedRevision = chain.accepted.find((one) => one.digest === claims.revision_digest);
+  const governingDigest = governing(chain, parseTimestamp(claims.occurred_at)!);
   const projection = projectReceipt(claims, chain, governingDigest);
   if (!projection.ok) return projection;
-  if (revisionOnly) {
-    if (!claimedRevision) return fail("receipt_claims_mismatch");
-    const admission = profileError(decoded.value.header.alg, claims.protocol_revision, settings);
-    if (admission) return fail(admission);
-    const additions = context.revision.value.protocol_revision === 8 ? ["signature", "ownership"] : ["signature"];
-    const facts = factsRecord({ claims, digest: taggedHash("receipt_content", decoded.value.payloadBytes), ...projection.value, holderMatch: "not_evaluated", optionalExtensions: Object.keys(claims.extensions?.optional || {}).sort(), protocol_revision: claims.protocol_revision, alg: decoded.value.header.alg, ...UNVERIFIED_SCOPE }, additions);
-    return preparedArtifact(decoded.value, [], facts, "signature_invalid", true);
-  }
-  // The envelope is admitted before any key is looked up, so an
-  // out-of-profile receipt reports the profile rejection in both context
-  // forms, even when its kid names no key in the view.
-  const envelopeAdmission = profileError(decoded.value.header.alg, claims.protocol_revision, settings);
-  if (envelopeAdmission) return fail(envelopeAdmission);
-  const { keys, holderKeys, holderMatch, scopeDescriptor } = receiptSigningKeys(context.chain, claimedRevision, claims, governingDigest);
+  const admission = profileError(decoded.value.header.alg, claims.protocol_revision, settings);
+  if (admission) return fail(admission);
+  const { keys, holderKeys, holderMatch, scopeDescriptor } = receiptSigningKeys(
+    chain, claimedRevision, claims, governingDigest, decoded.value.header.kid);
   const scope = scopeForKey(scopeDescriptor, decoded.value.header.kid, claims.issuing_party_role, "receipt");
-  const facts = factsRecord({ claims, digest: taggedHash("receipt_content", decoded.value.payloadBytes), ...projection.value, holderMatch, optionalExtensions: Object.keys(claims.extensions?.optional || {}).sort(), protocol_revision: claims.protocol_revision, alg: decoded.value.header.alg, ...scope });
+  const facts = factsRecord({
+    claims, digest: taggedHash("receipt_content", decoded.value.payloadBytes), envelope_digest: envelopeDigest(compact),
+    ...projection.value, holderMatch, optionalExtensions: Object.keys(claims.extensions?.optional || {}).sort(),
+    protocol_revision: claims.protocol_revision, alg: decoded.value.header.alg, ...scope,
+  });
   const prepared = preparedArtifact(decoded.value, keys, facts, "signature_invalid");
-  return prepared.ok ? ok({ ...prepared.value, holderKeys: holderKeys.filter((key) =>
-    key.key_id === decoded.value.header.kid && key.status === "active") }) : prepared;
-}
-
-function receiptFromCompact(compact: string, context: ReceiptContext, settings: Settings = DEFAULT_SETTINGS) {
-  return finishPreparedArtifact(prepareReceipt(compact, context, settings), settings);
-}
-
-function receiptWithContext(compact: string, context: AnyRecord | string, settings: Settings) {
-  if (typeof context === "string") {
-    const revision = revisionWithProfile(context, settings);
-    if (!revision.ok) return revision;
-    return receiptFromCompact(compact, { kind: "revision", revision: revision.value }, settings);
-  }
-  if (!isRecord(context)) return fail("invalid_type");
-  const chain = chainFromInput(context, settings);
-  return chain.ok ? receiptFromCompact(compact, { kind: "chain", chain: chain.value }, settings) : chain;
+  return prepared.ok ? ok({ ...prepared.value, holderKeys }) : prepared;
 }
 
 type SigningCaseContext = { value: DescriptorPredecessor | null | ChainInput | string; kind: "set" | "chain" | "revision" | "descriptor" | "raw" };
@@ -2020,9 +2095,10 @@ function executeArtifactCase(one: Pick<ConformanceCase, "surface" | "input">): C
       const kind: SigningKind = input.kind === "party_descriptor" ? "descriptor" :
         ["acceptance", "party_replacement", "termination", "receipt"].includes(input.kind) ? input.kind : "unknown";
       const matches = kind === "descriptor" ? context.value.kind === "descriptor" :
-        kind === "receipt" ? ["chain", "revision"].includes(context.value.kind) :
+        kind === "receipt" ? context.value.kind === "chain" :
         (kind === "acceptance" || kind === "party_replacement" || kind === "termination") && context.value.kind === "set";
-      const prepared = prepareSigning(kind, input.kid, input.claims, encodeBase64url(key.value), matches ? context.value.value : {}, options);
+      if (kind === "receipt" && context.value.kind === "revision") return invalid("signing_refused");
+      const prepared = prepareSigning(kind, input.kid, input.claims, encodeBase64url(key.value), matches ? context.value.value as PreparationContext : {}, options);
       if (!prepared.ok) return invalid(prepared.code);
       return valid({ protected_segment: prepared.plan.input.protectedSegment, payload_segment: prepared.plan.input.payloadSegment, key: prepared.plan.key });
     }
@@ -2060,8 +2136,13 @@ function executeArtifactCase(one: Pick<ConformanceCase, "surface" | "input">): C
         const context = verifyChain(input.chain, { limits: input.limits });
         if (!context.ok) return invalid(context.code);
       }
+      if (bareRevision) {
+        const revision = decodeCharterRevision(input.revision_text, { limits: input.limits });
+        if (!revision.ok) return invalid(revision.code);
+      }
       const verified = verifyReceipt(input.compact, bareRevision ? input.revision_text : input.chain, {
         limits: input.limits, profile: input.profile,
+        ...(Object.hasOwn(input, "observed_at") ? { observed_at: input.observed_at } : {}),
       });
       if (!verified.ok) return invalid(verified.code);
       const facts = verified.facts;
@@ -2071,12 +2152,20 @@ function executeArtifactCase(one: Pick<ConformanceCase, "surface" | "input">): C
         revision_digest: facts.claims.revision_digest,
         decision: facts.claims.decision,
         outcome: facts.claims.outcome,
-        chain_conflict: facts.chain_conflict,
+        view_fork: facts.view_fork,
+        named_revision: facts.named_revision,
+        ...(Object.hasOwn(input, "observed_at") ? { issuer_time_ordering: facts.issuer_time_ordering } : {}),
         governing_match: facts.governing_match,
         deployment_digest_matched: facts.deployment_digest_matched,
         optional_extensions_retained: facts.optional_extensions_retained,
         ...scopeProjection(facts),
       });
+    }
+    case "receipt.decode": {
+      const decoded = decodeReceipt(input.compact, { limits: input.limits });
+      if (!decoded.ok) return invalid(decoded.code);
+      const { claims, digest, envelope_digest } = decoded;
+      return valid({ receipt_digest: digest, envelope_digest, revision_digest: claims.revision_digest, outcome: claims.outcome });
     }
     case "receipt.inspect": {
       if (!exactKeys(input.chain, [...CHAIN_MEMBERS])) return invalid("invalid_type");
@@ -2088,6 +2177,14 @@ function executeArtifactCase(one: Pick<ConformanceCase, "surface" | "input">): C
     default:
       return null;
   }
+}
+
+function chainCaseOptions(input: AnyRecord): ChainVerificationOptions {
+  const expect = isRecord(input.expect) ? Object.fromEntries(
+    ["head_digest", "min_revision_number"].filter((name) => Object.hasOwn(input.expect, name))
+      .map((name) => [name, input.expect[name]]),
+  ) : undefined;
+  return expect ? { limits: input.limits, expect } : { limits: input.limits };
 }
 
 /** Execute one decoded corpus row. Use loadCorpus to authenticate the corpus. */
@@ -2161,7 +2258,7 @@ function executeCanonicalCase(input: AnyRecord): CaseResult {
 
 function executeDigestCase(input: AnyRecord): CaseResult {
   const domain = input.domain ?? "charter_revision_content";
-  if (typeof domain !== "string" || !Object.hasOwn(SEPARATORS, domain) || domain === "signature_registry") return invalid("invalid_type");
+  if (typeof domain !== "string" || !Object.hasOwn(SEPARATORS, domain) || domain === "signature_registry" || domain === "compact_envelope") return invalid("invalid_type");
   if (!Object.hasOwn(input, "bytes_base64url")) return invalid("invalid_type");
   const bytes = strictBase64url(input.bytes_base64url);
   if (!bytes.ok) return invalid(bytes.code);
@@ -2208,16 +2305,21 @@ function executeInputCase(one: Pick<ConformanceCase, "surface" | "input">): Case
     }
 
     case "descriptor_publication.verify": {
-      const result = verifyDescriptorPublication(input.text, { limits: input.limits, profile: input.profile });
+      const result = verifyDescriptorPublication(input.text, {
+        limits: input.limits, profile: input.profile,
+        ...(Object.hasOwn(input, "party_id") ? { party_id: input.party_id } : {}),
+        ...(Object.hasOwn(input, "descriptor_checkpoint") ? { descriptor_checkpoint: input.descriptor_checkpoint } : {}),
+      });
       if (!result.ok) return invalid(result.code);
       const { publication_digest, party_id, current_descriptor_digest, next_descriptor_digest, commitment_status } = result.facts;
       return valid({ publication_digest, party_id, current_descriptor_digest, next_descriptor_digest, commitment_status });
     }
     case "descriptor_chain.verify": {
-      const chain = verifyDescriptorChain(input.compacts);
+      const options = Object.hasOwn(input, "descriptor_checkpoint") ? { descriptor_checkpoint: input.descriptor_checkpoint } : {};
+      const chain = verifyDescriptorChain(input.compacts, options);
       if (!chain.ok) return invalid(chain.code);
-      const { topology, positions, siblingDescriptors } = chain.facts;
-      return valid({ topology, positions, sibling_descriptors: siblingDescriptors });
+      const { topology, positions, siblingDescriptors, fork_point, branches } = chain.facts;
+      return valid({ topology, positions, sibling_descriptors: siblingDescriptors, ...(fork_point ? { fork_point, branches } : {}) });
     }
     case "charter_revision.decode": {
       const decoded = decodeCharterRevision(input.text);
@@ -2246,7 +2348,7 @@ function executeInputCase(one: Pick<ConformanceCase, "surface" | "input">): Case
     }
 
     case "chain.verify": {
-      const chain = verifyChain(input, { limits: input.limits });
+      const chain = verifyChain(input, chainCaseOptions(input));
       if (!chain.ok) return invalid(chain.code);
       const { charterId, topology, acceptedDigests, supersededDigests } = chain.facts;
       return valid({ charter_id: charterId, topology, accepted_revision_digests: acceptedDigests, superseded_revision_digests: supersededDigests });
@@ -2259,7 +2361,7 @@ function executeInputCase(one: Pick<ConformanceCase, "surface" | "input">): Case
       return valid({ charter_id: chain.facts.charterId, topology: chain.facts.topology });
     }
     case "governing_revision": {
-      const options = { limits: input.limits };
+      const options = chainCaseOptions(input);
       const chain = verifyChain(input, options);
       if (!chain.ok) return invalid(chain.code);
       if (!Array.isArray(input.queries)) return invalid("invalid_type");
@@ -2355,7 +2457,9 @@ export function loadCorpus(root: string): LoadedCorpus {
     const key = `${one.surface}\0${one.class}`;
     observed.set(key, (observed.get(key) || 0) + 1);
   }
+  if (!exactKeys(index.applicability, SURFACES)) throw new Error("applicability surface set");
   for (const surface of SURFACES) {
+    if (!exactKeys(index.applicability[surface], CLASSES)) throw new Error("applicability classes");
     for (const oneClass of CLASSES) {
       const count = observed.get(`${surface}\0${oneClass}`) || 0;
       const applicability: Record<string, any> = index.applicability;
@@ -2428,10 +2532,11 @@ export function selfChecks(): void {
     acceptedDigests: [acceptedRevision.digest],
     signedDigests: [acceptedRevision.digest],
     topology: "linear",
+    descriptor_topology: "linear",
     assignmentStatuses: {},
     descriptors: {
       descriptors: [
-        { digest: "issuer-descriptor", payload: { verification_keys: [{ key_id: "issuer", public_key: "issuer-key" }] } },
+        { digest: "issuer-descriptor", payload: { verification_keys: [{ key_id: "issuer", public_key: "issuer-key", algorithm: "Ed25519", status: "active" }] } },
         { digest: "agent-descriptor", payload: { verification_keys: [{ key_id: "agent", public_key: "agent-key" }] } },
       ],
     },
@@ -2447,7 +2552,7 @@ export function selfChecks(): void {
     deployment_digest: "known-deployment",
   };
   const knownProjection = projectReceipt(knownClaims, projectionChain, "contested");
-  if (!knownProjection.ok || knownProjection.value.chainConflict !== "none" ||
+  if (!knownProjection.ok || knownProjection.value.viewFork !== "none" || knownProjection.value.namedRevision !== "accepted" ||
       knownProjection.value.governingMatch !== "undetermined" || !knownProjection.value.deploymentMatched) {
     throw new Error("known receipt projection drifted");
   }
@@ -2456,7 +2561,7 @@ export function selfChecks(): void {
     projectionChain,
     "known-revision",
   );
-  if (!unknownProjection.ok || unknownProjection.value.chainConflict !== "fork_evidenced" || unknownProjection.value.deploymentMatched) {
+  if (!unknownProjection.ok || unknownProjection.value.viewFork !== "none" || unknownProjection.value.namedRevision !== "absent_at_or_below_head" || unknownProjection.value.deploymentMatched) {
     throw new Error("unknown receipt projection drifted");
   }
   const futureProjection = projectReceipt(
@@ -2464,13 +2569,13 @@ export function selfChecks(): void {
     projectionChain,
     "known-revision",
   );
-  if (!futureProjection.ok || futureProjection.value.chainConflict !== "none") {
+  if (!futureProjection.ok || futureProjection.value.namedRevision !== "absent_above_head") {
     throw new Error("future receipt projection drifted");
   }
   if (projectReceipt({ ...knownClaims, deployment_digest: "wrong" }, projectionChain, "known-revision").ok) {
     throw new Error("recognized receipt claim validation drifted");
   }
-  const { keys: issuerKeys } = receiptSigningKeys(projectionChain, acceptedRevision, knownClaims, "known-revision");
+  const { keys: issuerKeys } = receiptSigningKeys(projectionChain, acceptedRevision, knownClaims, "known-revision", "issuer");
   if (issuerKeys.length !== 1 || issuerKeys[0].public_key !== "issuer-key") {
     throw new Error("receipt issuer-key selection drifted");
   }
@@ -2533,7 +2638,7 @@ export function selfChecks(): void {
 // is structural evidence, never permission.
 // ---------------------------------------------------------------------------
 
-export type AlgRow = { name: string; minProtocolRevision: number; keyAlgorithm: string; publicKeyBytes: number; signatureBytes: number };
+export type AlgRow = { name: string; issuance: "emit" | "verify_only"; minProtocolRevision: number; keyAlgorithm: string; publicKeyBytes: number; signatureBytes: number };
 export type VerifyResult = { ok: true; facts: AnyRecord } | { ok: false; code: string };
 
 export function algorithmRegistry(): AlgRow[] {
@@ -2541,7 +2646,7 @@ export function algorithmRegistry(): AlgRow[] {
 }
 
 export function emissions(): Record<string, number> {
-  return { Ed25519: 2, "ML-DSA-65": 3 };
+  return Object.fromEntries(ALG_ROWS.filter((row) => row.issuance === "emit").map((row) => [row.name, row.minProtocolRevision]));
 }
 
 export function encodeBase64url(bytes: Buffer): string {
@@ -2564,7 +2669,13 @@ export function decodeArtifact(compact: string): VerifyResult {
   const decoded = decodeJws(compact);
   if (!decoded.ok) return { ok: false, code: decoded.code };
   const { header, payload } = decoded.value;
-  return { ok: true, facts: factsRecord({ alg: header.alg, kid: header.kid, typ: header.typ, payload, protocol_revision: payload.protocol_revision }, ["signature"]) };
+  if (payload.protocol_revision === 9) {
+    const error = descriptorClaimsError(payload);
+    if (error) return fail(error);
+    const possession = verifyPossession(payload, descriptorContentDigest(decoded.value), DEFAULT_SETTINGS.profile);
+    if (!possession.ok) return possession;
+  }
+  return { ok: true, facts: factsRecord({ alg: header.alg, kid: header.kid, typ: header.typ, payload, envelope_digest: envelopeDigest(compact), protocol_revision: payload.protocol_revision }, ["signature"]) };
 }
 
 // Strict signature verification over exact bytes with a base64url public
@@ -2679,7 +2790,7 @@ function copyInput(input: unknown, limits: Limits, mode: CopyMode, members?: rea
         if (artifactBytes > limits.max_artifact_set_bytes) throw COPY_LIMIT;
       }
       const nestedMembers = mode === "input" ? key === "limits" ? Object.keys(DEFAULT_LIMITS) :
-        key === "profile" ? ["algorithms", "revisions"] : key === "revisions" && !Array.isArray(value) ? ["min", "max"] : undefined : undefined;
+        key === "expect" ? ["head_digest", "min_revision_number"] : key === "profile" ? ["algorithms", "revisions"] : key === "revisions" && !Array.isArray(value) ? ["min", "max"] : undefined : undefined;
       frame.target[key] = copy(value, frame.depth, mode === "input" && ARTIFACT_LIST_MEMBERS.has(key), nestedMembers);
     }
     return ok(result);
@@ -2758,9 +2869,10 @@ function boundArtifactList(list: unknown[], limits: Limits, remainingBytes: numb
   return remainingBytes < 0 ? fail("limit_exceeded") : ok(remainingBytes);
 }
 
-function plainVerificationInputs<const T extends unknown[]>(options: VerificationOptions | SigningOptions, inputs: T, jsonIndex = -1, predecessorIndex = -1, inputMembers: Record<number, readonly string[]> = {}): Result<[...T, SigningOptions]> {
+function plainVerificationInputs<const T extends unknown[]>(options: VerifierOptions | SigningOptions, inputs: T, jsonIndex = -1, predecessorIndex = -1, inputMembers: Record<number, readonly string[]> = {}): Result<[...T, SigningOptions & VerifierOptions]> {
   try {
-    const selected = readOptionMembers(options, ["limits", "profile", "algorithm"], {
+    const selected = readOptionMembers(options, ["limits", "profile", "algorithm", "expect", "descriptor_checkpoint", "party_id", "observed_at"], {
+      expect: (value) => readOptionMembers(value, ["head_digest", "min_revision_number"]),
       limits: (value) => readOptionMembers(value, Object.keys(DEFAULT_LIMITS)),
       profile: (value) => readOptionMembers(value, ["algorithms", "revisions"], {
         revisions: (range) => readOptionMembers(range, ["min", "max"]),
@@ -2768,10 +2880,11 @@ function plainVerificationInputs<const T extends unknown[]>(options: Verificatio
     });
     const settings = resolveOptions(selected);
     if (!settings.ok) return settings;
+    if (isRecord(selected.expect) && Object.keys(selected.expect).some((key) => !["head_digest", "min_revision_number"].includes(key))) return fail("invalid_type");
     if (selected?.profile?.algorithms !== undefined) {
       selected.profile.algorithms = settings.value.profile.algorithms;
     }
-    const copiedOptions = copyInput(selected, { ...MAXIMUM_LIMITS, max_artifact_set_bytes: MAXIMUM_LIMITS.max_bytes }, "input", ["limits", "profile", "algorithm"]);
+    const copiedOptions = copyInput(selected, { ...MAXIMUM_LIMITS, max_artifact_set_bytes: MAXIMUM_LIMITS.max_bytes }, "input", ["limits", "profile", "algorithm", "expect", "descriptor_checkpoint", "party_id", "observed_at"]);
     if (!copiedOptions.ok) return copiedOptions;
     for (const [index, members] of Object.entries(inputMembers)) {
       const retained = retainedInput(inputs[Number(index)], members);
@@ -2784,7 +2897,7 @@ function plainVerificationInputs<const T extends unknown[]>(options: Verificatio
       if (!copied.ok) return copied;
       copies.push(copied.value);
     }
-    return ok([...copies, copiedOptions.value] as [...T, SigningOptions]);
+    return ok([...copies, copiedOptions.value] as [...T, SigningOptions & VerifierOptions]);
   } catch (_error) {
     return fail("invalid_type");
   }
@@ -2799,9 +2912,7 @@ export function verifySignature(message: Uint8Array, signature: Uint8Array, publ
   if (!settings.ok || !settings.value.profile.algorithms.includes(alg) || message.length > settings.value.limits.max_bytes) return false;
   const row = ALG_ROWS.find((one) => one.name === alg);
   if (!row) return false;
-  if (!validPublicKey(publicKeyBase64url, row) || !runtimeSupportsAlgorithm(row.keyAlgorithm)) return false;
-  if (row.keyAlgorithm === "Ed25519") return ed25519(publicKeyBase64url, Buffer.from(message), Buffer.from(signature));
-  return mldsa(row.keyAlgorithm, publicKeyBase64url, Buffer.from(message), Buffer.from(signature));
+  return validPublicKey(publicKeyBase64url, row) && verifyRawSignature(Buffer.from(message), Buffer.from(signature), publicKeyBase64url, row).ok;
 }
 
 export type DescriptorPredecessor = { digest?: string; descriptor_digest?: string; claims?: AnyRecord | null; lineage?: string[] };
@@ -2829,17 +2940,27 @@ function reverifyPredecessor(supplied: DescriptorPredecessor | null, settings: S
 export function verifyDescriptor(
   compact: string,
   predecessor: DescriptorPredecessor | null = null,
-  options: VerificationOptions = {},
+  options: DescriptorVerificationOptions = {},
 ): VerifyResult {
   const plain = plainVerificationInputs(options, [compact, predecessor], -1, 1);
   if (!plain.ok) return plain;
   [compact, predecessor, options] = plain.value;
   const settings = resolveOptions(options);
   if (!settings.ok) return settings;
+  const checkpoint = checkpointOption(options);
+  if (!checkpoint.ok) return checkpoint;
   const previous = reverifyPredecessor(predecessor, settings.value);
   if (!previous.ok) return previous;
   const verified = descriptorFromCompact(compact, previous.value, settings.value);
   if (!verified.ok) return { ok: false, code: verified.code };
+  if (checkpoint.value !== undefined) {
+    const digests = verified.value.lineage.map((entry) => {
+      const decoded = decodeJws(entry, settings.value.limits, "cap+party");
+      return decoded.ok ? descriptorContentDigest(decoded.value) : "";
+    });
+    const pinned = checkCheckpoint(checkpoint.value, digests);
+    if (!pinned.ok) return pinned;
+  }
   return { ok: true, facts: descriptorFacts(verified.value) };
 }
 
@@ -2849,8 +2970,11 @@ function descriptorFacts(
 ) {
   return factsRecord({
     descriptor_digest: descriptor.digest,
+    envelope_digest: descriptor.envelope_digest,
     party_id: descriptor.payload.party_id ?? descriptor.digest,
     descriptor_number: descriptor.payload.descriptor_number,
+    descriptor_position: "head",
+    branch_id: null,
     lineage: [...lineage],
     protocol_revision: descriptor.payload.protocol_revision,
     alg: descriptor.header.alg,
@@ -2906,7 +3030,7 @@ const PUBLICATION_MEMBERS = [
 ];
 
 type DescriptorPublication = {
-  protocol_revision: 8;
+  protocol_revision: 8 | 9;
   party_id: string;
   current_descriptor_digest: string;
   next_descriptor_digest: string;
@@ -2917,14 +3041,23 @@ function validPublicationShape(value: unknown): value is DescriptorPublication {
   if (!isRecord(value) || !exactKeys(value, PUBLICATION_MEMBERS)) return false;
   const fields: Record<string, unknown> = value;
   const { protocol_revision, party_id, current_descriptor_digest, next_descriptor_digest, descriptors } = fields;
-  return protocol_revision === 8 && validTaggedDigest(party_id) &&
+  return (protocol_revision === 8 || protocol_revision === 9) && validTaggedDigest(party_id) &&
     validTaggedDigest(current_descriptor_digest) && validTaggedDigest(next_descriptor_digest) &&
     Array.isArray(descriptors) && descriptors.length >= 2 && descriptors.length <= 4096 &&
     descriptors.every((compact: unknown) => typeof compact === "string" && compact.length > 0);
 }
 
 function decodeDescriptorPublication(text: string, limits: Limits): Result<DescriptorPublication> {
-  const parsed = decodeJsonText(text, limits);
+  let parsed = decodeJsonText(text, limits);
+  if (!parsed.ok && parsed.code === "limit_exceeded") {
+    const relaxed = decodeBoundedJsonText(text, { ...limits, max_string_bytes: Math.max(limits.max_string_bytes, limits.max_bytes) });
+    if (relaxed.ok && isRecord(relaxed.value) && relaxed.value.protocol_revision === 9 &&
+        Array.isArray(relaxed.value.descriptors) &&
+        relaxed.value.descriptors.every((entry: unknown) => typeof entry === "string" && Buffer.byteLength(entry) <= limits.max_bytes)) {
+      const { descriptors, ...members } = relaxed.value;
+      if (jsonWithinLimits(members, Buffer.from(text), limits).ok && limits.max_string_bytes >= "descriptors".length) parsed = relaxed;
+    }
+  }
   if (!parsed.ok) return fail(parsed.code === "limit_exceeded" ? parsed.code : "descriptor_publication_invalid");
   const value = parsed.value;
   if (!validPublicationShape(value) || canonicalTextError(value, text)) return fail("descriptor_publication_invalid");
@@ -2934,9 +3067,14 @@ function decodeDescriptorPublication(text: string, limits: Limits): Result<Descr
 
 /** Encode the closed, unsigned publication under caller limits. */
 export function encodeDescriptorPublication(claims: unknown, options: VerificationOptions = {}): Result<string> {
-  const plain = descriptorJsonInput(claims, options);
+  const plain = plainVerificationInputs(options, []);
   if (!plain.ok) return plain;
-  const { value, limits } = plain.value;
+  const settings = resolveOptions(plain.value[0]);
+  if (!settings.ok) return settings;
+  const { limits } = settings.value;
+  const copy = copyInput(claims, { ...limits, max_string_bytes: Math.max(limits.max_bytes, limits.max_string_bytes) }, "verification_json");
+  if (!copy.ok) return copy;
+  const value = copy.value;
   if (!isRecord(value)) return fail("invalid_type");
   const revision = value.protocol_revision;
   if (revision instanceof Number || (typeof revision === "number" && Number.isFinite(revision) && !Number.isInteger(revision))) {
@@ -2954,24 +3092,27 @@ export function descriptorPublicationDigest(text: string): string {
 }
 
 /** Verify every signature and select the final direct current and next pair. */
-export function verifyDescriptorPublication(text: unknown, options: VerificationOptions = {}): VerifyResult {
+export function verifyDescriptorPublication(text: unknown, options: PublicationVerificationOptions = {}): VerifyResult {
   const plain = plainVerificationInputs(options, [text]);
   if (!plain.ok) return plain;
   const [value, checkedOptions] = plain.value;
   const settings = resolveOptions(checkedOptions);
   if (!settings.ok) return settings;
   if (typeof value !== "string") return fail("invalid_type");
+  if (Object.hasOwn(checkedOptions, "party_id") && !validTaggedDigest(checkedOptions.party_id)) return fail("invalid_type");
+  const checkpoint = checkpointOption(checkedOptions);
+  if (!checkpoint.ok) return checkpoint;
   const decoded = decodeDescriptorPublication(value, settings.value.limits);
   if (!decoded.ok) return decoded;
   const document = decoded.value;
-  const admission = profileError(null, 8, settings.value);
+  const admission = profileError(null, document.protocol_revision, settings.value);
   if (admission) return fail(admission);
 
   const entries: (DecodedDescriptorEnvelope & { compact: string; digest: string })[] = [];
   for (const compact of document.descriptors) {
     const member = decodeJws(compact, settings.value.limits, "cap+party");
     if (!member.ok || descriptorClaimsError(member.value.payload)) return fail("descriptor_chain_invalid");
-    entries.push({ ...member.value, compact, digest: taggedHash("party_descriptor_content", member.value.payloadBytes) });
+    entries.push({ ...member.value, compact, digest: descriptorContentDigest(member.value) });
   }
 
   const invalid = () => fail("descriptor_publication_invalid");
@@ -3008,13 +3149,18 @@ export function verifyDescriptorPublication(text: unknown, options: Verification
   const nextTime = parseTimestamp(next.payload.effective_from)!;
   if (parents.size !== entries.length - 1 || document.party_id !== root.digest ||
       document.current_descriptor_digest !== current.digest || document.next_descriptor_digest !== next.digest ||
-      next.payload.prev_descriptor_digest !== current.digest || compareTimestamps(currentTime, nextTime) >= 0) return invalid();
+      next.payload.prev_descriptor_digest !== current.digest ||
+      (document.protocol_revision === 9) !== (next.payload.protocol_revision === 9)) return invalid();
+  if (checkedOptions.party_id !== undefined && checkedOptions.party_id !== root.digest) return fail("descriptor_party_mismatch");
+  const pinned = checkCheckpoint(checkpoint.value, byDigest.keys());
+  if (!pinned.ok) return pinned;
+  if (compareTimestamps(currentTime, nextTime) >= 0) return invalid();
 
   const lineage = entries.map((entry) => entry.compact).reverse();
   const currentDescriptor = descriptorFacts(verified.get(current.digest)!, lineage.slice(1));
   const nextDescriptor = descriptorFacts(verified.get(next.digest)!, lineage);
   return { ok: true, facts: factsRecord({
-    protocol_revision: 8,
+    protocol_revision: document.protocol_revision,
     canonical_bytes: value,
     publication_digest: descriptorPublicationDigest(value),
     party_id: root.digest,
@@ -3028,13 +3174,15 @@ export function verifyDescriptorPublication(text: unknown, options: Verification
   }) };
 }
 
-export function verifyDescriptorChain(compacts: string[], options: VerificationOptions = {}): VerifyResult {
+export function verifyDescriptorChain(compacts: string[], options: DescriptorVerificationOptions = {}): VerifyResult {
   const plain = plainVerificationInputs(options, [compacts]);
   if (!plain.ok) return plain;
   [compacts, options] = plain.value;
   const settings = resolveOptions(options);
   if (!settings.ok) return settings;
-  const verified = descriptorChain(compacts, settings.value);
+  const checkpoint = checkpointOption(options);
+  if (!checkpoint.ok) return checkpoint;
+  const verified = descriptorChain(compacts, settings.value, checkpoint.value);
   if (!verified.ok) return { ok: false, code: verified.code };
   return { ok: true, facts: verified.value };
 }
@@ -3053,65 +3201,161 @@ export function verifyAcceptance(compact: string, revisionText: string, descript
   if (!verified.ok) return { ok: false, code: verified.code };
   return { ok: true, facts: factsRecord({
     acceptance_digest: verified.value.digest,
+    envelope_digest: verified.value.envelope_digest,
     claims: verified.value.claims,
     descriptor_position: verified.value.descriptorPosition,
     protocol_revision: verified.value.protocol_revision,
     alg: verified.value.alg,
     scope_status: verified.value.scope_status,
     signer_thumbprint: verified.value.signer_thumbprint,
-    credit: "not_evaluated",
-    credit_reason: null,
+    credit: verified.value.descriptorPosition === "contested" ? "uncredited" : "not_evaluated",
+    credit_reason: verified.value.descriptorPosition === "contested" ? "descriptor_contested" : null,
   }) };
 }
 
-export function verifyTermination(compact: string, revisionText: string, descriptorCompacts: string[], options: VerificationOptions = {}): VerifyResult {
+export function verifyTermination(compact: string, revisionText: string, descriptorCompacts: string[], options: ObservationOptions = {}): VerifyResult {
   const plain = plainVerificationInputs(options, [compact, revisionText, descriptorCompacts]);
   if (!plain.ok) return plain;
   [compact, revisionText, descriptorCompacts, options] = plain.value;
   const settings = resolveOptions(options);
   if (!settings.ok) return settings;
+  const observed = observation(options);
+  if (!observed.ok) return observed;
   const revision = revisionWithProfile(revisionText, settings.value);
   if (!revision.ok) return revision;
   const chain = descriptorChain(descriptorCompacts, settings.value);
   if (!chain.ok) return chain;
   const verified = terminationFromCompact(compact, revision.value, chain.value, settings.value);
   if (!verified.ok) return { ok: false, code: verified.code };
-  return { ok: true, facts: factsRecord({ termination_digest: verified.value.digest, claims: verified.value.claims, descriptor_position: verified.value.descriptorPosition, protocol_revision: verified.value.protocol_revision, alg: verified.value.alg, scope_status: verified.value.scope_status, signer_thumbprint: verified.value.signer_thumbprint }) };
+  return { ok: true, facts: factsRecord({ termination_digest: verified.value.digest, envelope_digest: verified.value.envelope_digest, issuer_time_ordering: issuerTimeOrdering(verified.value.claims.effective_at, observed.value), claims: verified.value.claims, descriptor_position: verified.value.descriptorPosition, protocol_revision: verified.value.protocol_revision, alg: verified.value.alg, scope_status: verified.value.scope_status, signer_thumbprint: verified.value.signer_thumbprint }) };
 }
 
-export function verifyChain(chainInput: AnyRecord, options: VerificationOptions = {}): VerifyResult {
+export function verifyChain(chainInput: AnyRecord, options: ChainVerificationOptions = {}): VerifyResult {
   const plain = plainVerificationInputs(options, [chainInput], -1, -1, { 0: CHAIN_MEMBERS });
   if (!plain.ok) return plain;
   [chainInput, options] = plain.value;
+  const pins = options.expect;
+  if (Object.hasOwn(options, "expect") && (!isRecord(pins) ||
+      (Object.hasOwn(pins, "head_digest") && !validTaggedDigest(pins.head_digest)) ||
+      (Object.hasOwn(pins, "min_revision_number") &&
+        (!Number.isSafeInteger(pins.min_revision_number) || pins.min_revision_number! < 1)))) return fail("invalid_type");
   const verified = chainWithOptions(chainInput, options);
-  if (!verified.ok) return { ok: false, code: verified.code };
-  return { ok: true, facts: verified.value };
+  if (!verified.ok) return verified;
+  const facts = verified.value;
+  if (pins?.head_digest !== undefined) {
+    const active = facts.accepted.filter((entry) => !facts.supersededDigests.includes(entry.digest));
+    const head = active.reduce<RevisionRecord | undefined>((latest, entry) =>
+      !latest || entry.value.revision_number > latest.value.revision_number ? entry : latest, undefined);
+    if (facts.topology !== "linear" || head?.digest !== pins.head_digest) return fail("chain_head_mismatch");
+  }
+  if (pins?.min_revision_number !== undefined && !facts.accepted.some((entry) => entry.value.revision_number >= pins.min_revision_number!)) {
+    return fail("chain_revision_below_minimum");
+  }
+  return { ok: true, facts };
 }
 
-export function verifyReceipt(compact: string, context: AnyRecord | string, options: VerificationOptions = {}): VerifyResult {
+export type ReceiptKeyDescriptor = {
+  descriptor_digest: string;
+  descriptor_position: DescriptorPosition;
+  key_status: "active" | "retired";
+};
+
+function receiptKeyDescriptors(chain: ChainView, key: AnyRecord): ReceiptKeyDescriptor[] {
+  const points = new Map<string, ReceiptKeyDescriptor>();
+  for (const descriptor of chain.descriptors.descriptors) {
+    for (const declaration of descriptor.payload.verification_keys as AnyRecord[]) {
+      if (declaration.algorithm !== key.algorithm || declaration.public_key !== key.public_key) continue;
+      const point = {
+        descriptor_digest: descriptor.digest,
+        descriptor_position: descriptor.descriptor_position,
+        key_status: declaration.status,
+      };
+      points.set([point.descriptor_digest, point.descriptor_position, point.key_status].join("\0"), point);
+    }
+  }
+  return [...points.keys()].sort().map((id) => points.get(id)!);
+}
+
+export type ReceiptDecodeResult =
+  { ok: true; claims: ReceiptInspectionClaims; digest: string; envelope_digest: string } |
+  { ok: false; code: string };
+
+/** Decode canonical receipt claims without resolving a signer. */
+export function decodeReceipt(compact: unknown, options: Pick<VerificationOptions, "limits"> = {}): ReceiptDecodeResult {
+  const plain = plainVerificationInputs(options, [compact]);
+  if (!plain.ok) return plain;
+  const [value, checkedOptions] = plain.value;
+  const settings = resolveOptions(checkedOptions);
+  if (!settings.ok) return settings;
+  const decoded = decodeReceiptEnvelope(value, settings.value.limits);
+  if (!decoded.ok) return decoded;
+  return {
+    ok: true,
+    claims: decoded.value.payload as ReceiptInspectionClaims,
+    digest: taggedHash("receipt_content", decoded.value.payloadBytes),
+    envelope_digest: envelopeDigest(value as string),
+  };
+}
+
+export type ReceiptFacts = {
+  claims: ReceiptInspectionClaims;
+  receipt_digest: string;
+  envelope_digest: string;
+  view_fork: "none" | "forked";
+  named_revision: NamedRevision;
+  governing_match: "match" | "mismatch" | "undetermined";
+  holder_match: "not_evaluated" | "undetermined" | "match";
+  deployment_digest_matched: boolean;
+  optional_extensions_retained: string[];
+  scope_status: ScopeStatus;
+  signer_thumbprint: string | null;
+  signing_key_id: string;
+  signing_key_thumbprint: string;
+  signing_key_descriptors: ReceiptKeyDescriptor[];
+  issuer_time_ordering: "before" | "equal" | "after" | null;
+  protocol_revision: number;
+  alg: string;
+  not_verified: string[];
+};
+
+export function verifyReceipt(compact: string, context: ChainInput, options: ObservationOptions = {}):
+  { ok: true; facts: ReceiptFacts } | { ok: false; code: string } {
   const plain = plainVerificationInputs(options, [compact, context], -1, -1, { 1: CHAIN_MEMBERS });
   if (!plain.ok) return plain;
   [compact, context, options] = plain.value;
   const settings = resolveOptions(options);
   if (!settings.ok) return settings;
-  const verified = receiptWithContext(compact, context, settings.value);
-  if (!verified.ok) return { ok: false, code: verified.code };
-  return {
-    ok: true,
-    facts: factsRecord({
-      protocol_revision: verified.value.protocol_revision,
-      alg: verified.value.alg,
-      receipt_digest: verified.value.digest,
-      claims: verified.value.claims,
-      governing_match: verified.value.governingMatch,
-      holder_match: verified.value.holderMatch,
-      chain_conflict: verified.value.chainConflict,
-      deployment_digest_matched: verified.value.deploymentMatched,
-      optional_extensions_retained: verified.value.optionalExtensions,
-      scope_status: verified.value.scope_status,
-      signer_thumbprint: verified.value.signer_thumbprint,
-    }, verified.value.not_verified),
-  };
+  const observed = observation(options);
+  if (!observed.ok) return observed;
+  if (typeof context === "string") return fail("signature_unverifiable");
+  if (!isRecord(context)) return fail("invalid_type");
+  const chain = chainFromInput(context, settings.value);
+  if (!chain.ok) return chain;
+  const prepared = prepareReceipt(compact, chain.value, settings.value);
+  if (!prepared.ok) return prepared;
+  const key = verifiedReceiptKey(prepared.value, settings.value);
+  if (!key.ok) return key;
+  const { decoded, facts } = prepared.value;
+  const claims = facts.claims as ReceiptInspectionClaims;
+  return { ok: true, facts: factsRecord({
+    protocol_revision: claims.protocol_revision,
+    alg: decoded.header.alg,
+    receipt_digest: facts.digest,
+    envelope_digest: facts.envelope_digest,
+    claims,
+    governing_match: facts.governingMatch,
+    holder_match: facts.holderMatch,
+    view_fork: facts.viewFork,
+    named_revision: facts.namedRevision,
+    deployment_digest_matched: facts.deploymentMatched,
+    optional_extensions_retained: facts.optionalExtensions,
+    scope_status: facts.scope_status,
+    signer_thumbprint: facts.signer_thumbprint,
+    signing_key_id: decoded.header.kid,
+    signing_key_thumbprint: keyThumbprint(key.value),
+    signing_key_descriptors: receiptKeyDescriptors(chain.value, key.value),
+    issuer_time_ordering: issuerTimeOrdering(facts.claims.occurred_at, observed.value),
+  }) };
 }
 
 export type ReceiptInspectionClaims = {
@@ -3156,6 +3400,7 @@ export type ReceiptInspection = {
     protected_segment_digest: string;
     payload_segment_digest: string;
     receipt_digest: string;
+    envelope_digest: string;
   };
   claims: ReceiptInspectionClaims;
   provenance: {
@@ -3232,7 +3477,7 @@ export function inspectReceipt(
   const chain = chainFromInput(chainInput, settings.value);
   if (!chain.ok) return chain;
   if (typeof compact !== "string") return fail("invalid_type");
-  const prepared = prepareReceipt(compact, { kind: "chain", chain: chain.value }, settings.value);
+  const prepared = prepareReceipt(compact, chain.value, settings.value);
   if (!prepared.ok) return prepared;
   const key = verifiedReceiptKey(prepared.value, settings.value);
   if (!key.ok) return key;
@@ -3247,6 +3492,7 @@ export function inspectReceipt(
       protected_segment_digest: `sha-256:${rawHash(Buffer.from(protected_segment))}`,
       payload_segment_digest: `sha-256:${rawHash(Buffer.from(payload_segment))}`,
       receipt_digest: facts.digest,
+      envelope_digest: facts.envelope_digest,
     },
     claims,
     provenance: {
@@ -3348,19 +3594,23 @@ function receiptTimingMatrixError(claims: AnyRecord): string | null {
   return null;
 }
 
-function descriptorClaimsError(payload: AnyRecord): string | null {
-  const shape = schemaError(payload, payload.protocol_revision === 8 ? COMMITTED_DESCRIPTOR_SCHEMA : DESCRIPTOR_SCHEMA);
+function descriptorClaimsError(payload: AnyRecord, unsignedPossession = false): string | null {
+  const schema = payload.protocol_revision === 9
+    ? (unsignedPossession ? POSSESSION_CLAIMS_SCHEMA : POSSESSION_DESCRIPTOR_SCHEMA)
+    : payload.protocol_revision === 8 ? COMMITTED_DESCRIPTOR_SCHEMA : DESCRIPTOR_SCHEMA;
+  const shape = schemaError(payload, schema);
   if (shape) return shape;
   if ([payload.party_id, payload.prev_descriptor_digest, payload.next_key_commitment].filter((value) => value !== undefined).some((value) => !validTaggedDigest(value))) return "descriptor_invalid";
   const grammar = keyGrammarError(payload);
   if (grammar) return grammar;
   if (new Set(payload.verification_keys.map((key: any) => key.key_id)).size !== payload.verification_keys.length || !payload.verification_keys.some((key: any) => key.status === "active")) return "descriptor_invalid";
-  if (payload.protocol_revision === 8) {
+  if ([8, 9].includes(payload.protocol_revision)) {
     const thumbprints = activeThumbprints(payload.verification_keys);
     if (new Set(thumbprints).size !== thumbprints.length) return "descriptor_invalid";
     const scopes: SigningScope[] | undefined = payload.signing_scopes;
     if (scopes !== undefined && !validSigningScopes(scopes, new Set(thumbprints))) return "descriptor_invalid";
   }
+  if (payload.possession_proofs?.some((proof: AnyRecord) => !strictBase64url(proof.signature).ok)) return "descriptor_possession_invalid";
   const extensions = extensionError(payload.extensions, "party_descriptor");
   if (extensions) return extensions;
   if (!parseTimestamp(payload.effective_from)) return "timestamp_invalid";
@@ -3426,7 +3676,10 @@ export function decodePartyDescriptor(compact: unknown): { ok: true; claims: Any
   if (decoded.value.header.typ !== "cap+party") return { ok: false, code: "descriptor_invalid" };
   const claimsError = descriptorClaimsError(decoded.value.payload);
   if (claimsError) return { ok: false, code: claimsError };
-  return { ok: true, claims: decoded.value.payload, digest: taggedHash("party_descriptor_content", decoded.value.payloadBytes) };
+  const digest = descriptorContentDigest(decoded.value);
+  const possession = verifyPossession(decoded.value.payload, digest, DEFAULT_SETTINGS.profile);
+  if (!possession.ok) return possession;
+  return { ok: true, claims: decoded.value.payload, digest };
 }
 
 export function descriptorDigest(compact: unknown): { ok: true; digest: string } | { ok: false; code: string } {
@@ -3440,9 +3693,8 @@ export function descriptorDigest(compact: unknown): { ok: true; digest: string }
 // 7515 signing input per kind WITHOUT signing, compose the claims gate and
 // the set-aware refusal checks at the reference ordering, and assemble a
 // validated signature. Holder-side signers consume these instead of
-// hand-rolling framing - exactly one producer implementation. The mint set
-// is the emission map (Ed25519 at revision 2, ML-DSA-65 at revision 3);
-// nothing here ever sees a key.
+// hand-rolling framing. The emission map comes from the registry.
+// Private keys stay with the caller's custodian.
 // ---------------------------------------------------------------------------
 
 export type SigningKind = "descriptor" | "acceptance" | "party_replacement" | "termination" | "receipt";
@@ -3452,32 +3704,31 @@ type SigningContext =
   | { kind: "descriptor"; predecessor: DescriptorPredecessor | null }
   | { kind: "acceptance"; revisionText: string; descriptorCompacts: string[] }
   | { kind: "termination"; revisionText: string; descriptorCompacts: string[] }
-  | { kind: "receipt"; context: ChainInput | string };
+  | { kind: "receipt"; context: ChainInput };
 type FinishResult = { ok: true; compact: string } | { ok: false; code: string };
 type PrepareResult = { ok: true; plan: SigningPlan } | { ok: false; code: string };
-type PreparationContext = DescriptorPredecessor | null | ChainInput | string;
+type PreparationContext = DescriptorPredecessor | null | ChainInput;
 type RetainedPreparation = (kid: string, claims: AnyRecord, publicKey: string) => PrepareResult;
 
-let createSigningPlan: (kind: SigningKind, input: SigningInput, key: "matched" | "unnamed", publicKey: string, context: SigningContext, settings: Settings) => SigningPlan;
+let createSigningPlan: (kind: SigningKind, input: SigningInput, request: Omit<SigningRequest, "transcript">, context: SigningContext, settings: Settings) => SigningPlan;
 let finishSigningPlan: (plan: SigningPlan, signature: Uint8Array) => FinishResult;
 const SIGNING_PLAN_TOKEN = Symbol();
 
 /** A prepared input with retained verification context and settings. */
 export class SigningPlan {
   readonly kind: SigningKind;
-  readonly key: "matched" | "unnamed";
+  readonly key = "matched";
   #input: SigningInput;
-  #publicKey: string;
+  #request: Omit<SigningRequest, "transcript">;
   #context: SigningContext;
   #limits: Limits;
   #profile: ParsedProfile;
 
-  private constructor(token: symbol, kind: SigningKind, input: SigningInput, key: "matched" | "unnamed", publicKey: string, context: SigningContext, settings: Settings) {
+  private constructor(token: symbol, kind: SigningKind, input: SigningInput, request: Omit<SigningRequest, "transcript">, context: SigningContext, settings: Settings) {
     if (token !== SIGNING_PLAN_TOKEN) throw new TypeError("SigningPlan requires prepareSigning");
     this.kind = kind;
-    this.key = key;
     this.#input = { ...input, message: Buffer.from(input.message) };
-    this.#publicKey = publicKey;
+    this.#request = { ...request };
     this.#context = context;
     this.#limits = { ...settings.limits };
     this.#profile = { ...settings.profile, algorithms: [...settings.profile.algorithms] };
@@ -3488,8 +3739,12 @@ export class SigningPlan {
     return { ...this.#input, message: Buffer.from(this.#input.message) };
   }
 
+  get request(): SigningRequest {
+    return { ...this.#request, transcript: Buffer.from(this.#input.message) };
+  }
+
   static {
-    createSigningPlan = (kind, input, key, publicKey, context, settings) => new SigningPlan(SIGNING_PLAN_TOKEN, kind, input, key, publicKey, context, settings);
+    createSigningPlan = (kind, input, request, context, settings) => new SigningPlan(SIGNING_PLAN_TOKEN, kind, input, request, context, settings);
     finishSigningPlan = (plan, signature) => {
       if (!(#input in plan) || !isUint8Array(signature)) return fail("invalid_type");
       const assembled = assembleUnderLimits(plan.#input, Buffer.from(signature), plan.#limits);
@@ -3541,9 +3796,9 @@ function signingParameters(kind: SigningKind, context: PreparationContext, optio
     const descriptorContext = context === null || (isRecord(context) && member("lineage") &&
       (member("descriptor_digest") || member("digest")));
     const setContext = isRecord(context) && ["revisions", "acceptances", "descriptors", "terminations"].every(member);
+    if (kind === "receipt" && typeof context === "string") return fail("signing_refused");
     const validContext = kind === "descriptor" ? descriptorContext :
-      kind === "acceptance" || kind === "party_replacement" || kind === "termination" ? setContext :
-      kind === "receipt" ? typeof context === "string" || setContext : false;
+      ["acceptance", "party_replacement", "termination", "receipt"].includes(kind) && setContext;
     if (!validContext) return fail("invalid_type");
   } catch (_error) {
     return fail("invalid_type");
@@ -3553,10 +3808,6 @@ function signingParameters(kind: SigningKind, context: PreparationContext, optio
 }
 
 function copySigningContext(kind: SigningKind, context: PreparationContext, limits: Limits): Result<PreparationContext> {
-  if (typeof context === "string") {
-    return context.length > limits.max_bytes || Buffer.byteLength(context) > limits.max_bytes ?
-      fail("limit_exceeded") : ok(context);
-  }
   const members = kind === "descriptor" ? PREDECESSOR_MEMBERS : CHAIN_MEMBERS;
   try {
     const retained = retainedInput(context, members);
@@ -3619,25 +3870,28 @@ function prepareWithContext(
     if (!partyChain.ok) return partyChain;
     prepared = artifactKind === "acceptance" ? prepareAcceptance(provisional, revision.value, partyChain.value, settings.value) : prepareTermination(provisional, revision.value, partyChain.value, settings.value);
     verifyWith = { kind: artifactKind, revisionText, descriptorCompacts: [...descriptorCompacts] };
-  } else if (typeof context === "string") {
-    const revision = revisionWithProfile(context, settings.value);
-    if (!revision.ok) return revision;
-    prepared = prepareReceipt(provisional, { kind: "revision", revision: revision.value }, settings.value);
-    if (prepared.ok && revision.value.value.protocol_revision === 8) return fail("signing_refused");
-    verifyWith = { kind: "receipt", context };
   } else {
     const chain = chainFromInput(context as ChainInput, settings.value);
     if (!chain.ok) return chain;
-    prepared = prepareReceipt(provisional, { kind: "chain", chain: chain.value }, settings.value);
+    const receipt = prepareReceipt(provisional, chain.value, settings.value);
+    if (!receipt.ok) return receipt;
+    if (receipt.value.facts.namedRevision !== "accepted") return fail("signing_refused");
+    prepared = receipt;
     verifyWith = { kind: "receipt", context: context as ChainInput };
   }
   if (!prepared.ok) return prepared;
   const eligibleKeys = prepared.value.holderKeys ?? prepared.value.keys;
   if (prepared.value.keys.length > 0 && eligibleKeys.length === 0) return fail("receipt_claims_mismatch");
-  if (!prepared.value.unnamed && !eligibleKeys.some((key) => keyMatchesRow(key, row) && key.public_key === publicKey)) return fail("signing_key_mismatch");
+  if (!eligibleKeys.some((key) => keyMatchesRow(key, row) && key.public_key === publicKey)) return fail("signing_key_mismatch");
   if (!runtimeSupportsAlgorithm(row.keyAlgorithm)) return fail("algorithm_unsupported_on_substrate");
   if (prepared.value.scopeStatus === "outside") return fail(kind === "descriptor" ? "descriptor_chain_invalid" : "signing_refused");
-  return { ok: true, plan: createSigningPlan(kind, built.input, prepared.value.unnamed ? "unnamed" : "matched", publicKey, verifyWith, settings.value) };
+  const request: Omit<SigningRequest, "transcript"> = {
+    purpose: kind === "descriptor" ? "descriptor_continuity" : kind,
+    kind: artifactKind === "descriptor" ? "party_descriptor" : artifactKind,
+    protocol_revision: prepared.value.decoded.payload.protocol_revision,
+    kid, alg: row.name,
+  };
+  return { ok: true, plan: createSigningPlan(kind, built.input, request, verifyWith, settings.value) };
 }
 
 /** Assemble under the retained limits and run public verification. */
@@ -3650,6 +3904,16 @@ export function finishSigning(plan: SigningPlan, signature: Uint8Array): FinishR
     return fail("invalid_type");
   }
 }
+
+export type SigningPurpose = Exclude<SigningKind, "descriptor"> | "descriptor_continuity" | "descriptor_possession";
+export type SigningRequest = {
+  purpose: SigningPurpose;
+  kind: "party_descriptor" | "acceptance" | "termination" | "receipt";
+  protocol_revision: number;
+  kid: string;
+  alg: string;
+  transcript: Buffer;
+};
 
 export type SigningInput = { alg: string; protectedSegment: string; payloadSegment: string; message: Buffer };
 export type ProducerResult = { ok: true; input: SigningInput } | { ok: false; code: string };
@@ -3698,7 +3962,7 @@ function buildSigningInput(
       (operation === "party_replacement") !== Object.hasOwn(claims, "replacement_role")) {
     return fail("signing_refused");
   }
-  if (!(algorithm in emissions())) return fail("signing_input_invalid");
+  if (!Object.hasOwn(emissions(), algorithm)) return fail("signing_input_invalid");
   const record = claims as AnyRecord;
   try {
     if (jsonValueError(record)) return { ok: false, code: "signing_input_invalid" };
@@ -3707,7 +3971,7 @@ function buildSigningInput(
   }
   if (integerTokenError(record, schemaForType(PRODUCER_TYPES[kind]))) return fail("signing_input_invalid");
   const revision = record.protocol_revision;
-  if (typeof revision !== "number" || !Number.isInteger(revision) || (revision !== emissions()[algorithm as string] && !(revision === 8 && kind !== "receipt"))) {
+  if (typeof revision !== "number" || !Number.isInteger(revision) || (revision !== emissions()[algorithm as string] && !(revision === 8 && kind !== "receipt") && !(revision === 9 && kind === "descriptor"))) {
     return { ok: false, code: "signing_input_invalid" };
   }
   if (kid.length === 0 || kid.length > 128 || !/^[A-Za-z0-9._~-]+$/.test(kid)) {
@@ -3745,6 +4009,35 @@ function buildSigningInput(
   if (!decoded.ok) return { ok: false, code: "signing_input_invalid" };
 
   return { ok: true, input: { alg: algorithm as string, protectedSegment, payloadSegment, message } };
+}
+
+/** Build one possession transcript per active key in prospective descriptor claims. */
+export function descriptorPossessionSigningInputs(claims: unknown, options: VerificationOptions = {}): Result<SigningRequest[]> {
+  const plain = descriptorJsonInput(claims, options);
+  if (!plain.ok) return plain;
+  const { value, limits } = plain.value;
+  if (!isRecord(value) || value.protocol_revision !== 9) return fail("descriptor_invalid");
+  let text: string;
+  try {
+    text = canonical(value);
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : "invalid_type");
+  }
+  const decoded = decodeJsonText(text, limits);
+  if (!decoded.ok) return decoded;
+  const error = descriptorClaimsError(value, true);
+  if (error) return fail(error);
+  const digest = possessionContentDigest(value);
+  const requests: SigningRequest[] = [];
+  for (const { thumbprint, key } of possessionKeys(value)) {
+    const row = ALG_ROWS.find((candidate) => candidate.name === key.algorithm)!;
+    if (!validPublicKey(key.public_key, row)) return fail("descriptor_key_invalid");
+    requests.push({
+      purpose: "descriptor_possession", kind: "party_descriptor", protocol_revision: 9,
+      kid: key.key_id, alg: key.algorithm, transcript: possessionTranscript(digest, thumbprint, key.algorithm),
+    });
+  }
+  return ok(requests);
 }
 
 export function descriptorSigningInput(kid: string, claims: AnyRecord, algorithm?: string): ProducerResult {
@@ -3805,7 +4098,8 @@ function decodeSigningArtifact(compact: string, limits: Limits = DEFAULT_LIMITS)
   const kind = (Object.keys(PRODUCER_TYPES) as Array<keyof typeof PRODUCER_TYPES>).find((one) => PRODUCER_TYPES[one] === decoded.value.header.typ);
   if (!kind) return fail("signing_input_invalid");
   const checked = signingClaims(kind, decoded.value.payload);
-  return checked.ok ? ok(null) : checked;
+  if (!checked.ok) return checked;
+  return kind === "descriptor" ? verifyPossession(decoded.value.payload, descriptorContentDigest(decoded.value), DEFAULT_SETTINGS.profile) : ok(null);
 }
 
 // Assemble a validated signing input and its exact raw signature (the
