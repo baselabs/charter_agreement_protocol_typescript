@@ -1,24 +1,27 @@
 # Changelog
 
-All notable public changes to `@charter-agreement-protocol/verifier` are
-documented here.
+Use this changelog to track public changes to
+`@charter-agreement-protocol/verifier` between releases.
 
 ## [Unreleased]
+
+### Changed
+
+- Ship the [verifier guides and API reference](README.md#documentation) in
+  the npm package.
 
 - Store one canonical case per line in generated conformance files.
   Readers also accept the compact layout in earlier releases.
 
 - Report fork evidence for receipts that name accepted revisions.
 
-## [2.0.0] — 2026-11-27
+## [2.0.0] - 2026-11-27
+
+### Added
 
 - Inspect receipts against retained chain artifacts in Node and the browser.
   Export the original signed segments, verified provenance, grant digest
   equality, and governing agreement as JSON.
-
-- Breaking TypeScript change: `SigningKind` and `SigningPlan.kind` include
-  `"party_replacement"`. Exhaustive switches over either type need a branch
-  for the new operation.
 
 - Verify revision-8 party quorums, declared assignments, and receipt ownership.
   Prepare assignor acceptances through the same checked signing path.
@@ -26,13 +29,6 @@ documented here.
 - Verify per-party signer scopes on revision-8 descriptors. Retain scope
   facts on signed artifacts, exclude outside-scope votes from quorum and
   assignment assent, and refuse outside-scope signing preparation.
-
-- Require an accepted predecessor for every charter successor. A signed legacy
-  successor of an unsigned genesis remains proposed and cannot govern.
-
-- Retain bounded signing contexts across key callbacks while preserving
-  preparation error order. Bound algorithm profiles before reading entries
-  and copy byte views without invoking caller conversion methods.
 
 - Verify revision-8 descriptor commitments and unsigned current/next
   publications in Node and browser builds.
@@ -43,6 +39,18 @@ documented here.
 - Expose the receipt deployment match and retained optional extension names
   through `verifyReceipt`. The browser corpus uses the public verifier and
   governing revision APIs.
+
+### Changed
+
+- Breaking TypeScript change: `SigningKind` and `SigningPlan.kind` include
+  `"party_replacement"`. See the [upgrade steps](docs/how-to/upgrading.md#upgrading-to-2x).
+
+- Require an accepted predecessor for every charter successor. A signed legacy
+  successor of an unsigned genesis remains proposed and cannot govern.
+
+- Retain bounded signing contexts across key callbacks while preserving
+  preparation error order. Bound algorithm profiles before reading entries
+  and copy byte views without invoking caller conversion methods.
 
 - Pin the canonical CAP corpus by source commit and index SHA-256. Run
   all 931 cases through the browser bundle, including the declared
@@ -58,22 +66,27 @@ documented here.
   required site job. The maintainers' release process dispatches protected npm
   and Pages publication from the default branch after qualification.
 
-## [1.0.0] — 2026-11-09
+## [1.0.0] - 2026-11-09
+
+### Fixed
 
 - Lets the quickstart flush its complete canonical report before process exit.
 - Updates the browser workshop to pass the current direct chain context to
   the signer, fixing its stale wrapped acceptance context.
-- Stabilizes the public API under Semantic Versioning; wire revisions 1–3 and
-  the certified corpus stay unchanged.
+
+### Changed
+
+- Stabilizes the public API under Semantic Versioning. Wire revisions 1
+  through 3 and the certified corpus stay unchanged.
 - Pins and checks the published Elixir 1.0 conformance reference. The release
-  gate verifies packed contents, reproducible bytes, installed README examples
-  and generated declarations.
+  gate verifies packed contents, reproducible bytes, the installed
+  [README quickstart](README.md#quickstart), and generated declarations.
 - Refreshes documentation, security support, Node requirements and workshop
   version labels. Updates development tools and adds the Node 24.8 CI floor.
 - Stages verified archives with provenance through the existing npm trusted
   publisher. Owner approval with 2FA is required to make them public.
 
-## [0.7.0] — 2026-10-14
+## [0.7.0] - 2026-10-14
 
 ### Added
 
@@ -176,7 +189,7 @@ documented here.
   throughout. Evidence checks reject unknown kinds. CI also checks the site's
   types and build.
 
-## [0.6.0] — 2026-10-13
+## [0.6.0] - 2026-10-13
 
 ### Breaking
 
@@ -334,7 +347,7 @@ observations; and artifact lists or byte totals exceeding caller limits.
   5 and uses the reference's expanded applicability floor. The registry digest
   and package version remain unchanged.
 
-## [0.5.0] — 2026-09-24
+## [0.5.0] - 2026-09-24
 
 The CAP 0.4.0 release-identity act, mirrored: the capability profile, the
 honest capability probe, the signature registry's own identity, the
@@ -349,10 +362,10 @@ descriptor timestamp floor, and the 104-case certified corpus.
   `revision_outside_profile` before any signature work; malformed profile
   specs report `invalid_type` / `invalid_profile` (strict, like the
   reference `Profile.new/1`).
-- `capabilities()` — one verifiable verdict per registry row, derived from
+- `capabilities()` returns one verifiable verdict per registry row, derived from
   pinned known-answer verification vectors identical to the reference
   probe's bytes; linked-crypto identity informational only.
-- `algorithmRegistryDigest()` — the signature algorithm registry's
+- `algorithmRegistryDigest()` returns the signature algorithm registry's
   domain-separated identity, byte-equal to the reference
   `Algorithm.registry_digest/0`
   (`sha-256:bPZY8aw4NCp3kMt4bZAACFZIcBctGGuTSa6avESQlrM`); also exported
@@ -363,29 +376,28 @@ descriptor timestamp floor, and the 104-case certified corpus.
 - `PartyDescriptor.effective_from` gains the 1..64 string-BYTE floor its
   seven sibling timestamp members carry (the reference schema-stage order:
   before key resolution and signature work; byte length, not UTF-16
-  units) — the last live timestamp asymmetry.
+  units). This aligns the remaining timestamp field.
 - The vendored certified corpus is the 104-case snapshot (census digest
   `sha-256:bp_w7EUD…`; certified index identity
   `f--8DXp39J4wJkrpkD8ZTQpHkMlduX43Xvnz0HeObeA`): the three
   `chain.verify_profile` cases and the descriptor timestamp-floor witness
   join the population; agreement recomputed 104/104.
 
-## [0.4.0] — 2026-09-17
+## [0.4.0] - 2026-09-17
 
 ### Added
 
 - The producer surface (the Elixir reference `SigningInput`, now fully
   aligned): `descriptorSigningInput` / `receiptSigningInput` (build-only),
   `acceptanceSigningInput` / `terminationSigningInput` (set-aware: build
-  first, then the R1–R3 refusal checks at the reference ordering), and
+  first, then the R1 through R3 refusal checks in the reference ordering), and
   `assembleCompact` (registry-row length, framing re-decode, size gate).
-  Holder-side signers sign through these — exactly one producer
-  implementation.
-- `governingRevision(chainInput, at)` — the certified governing semantics
+  Holder-side signers use these helpers as their producer implementation.
+- `governingRevision(chainInput, at)` exposes the certified governing semantics
   as a public query (a digest, or `contested`/`none`).
 - `decodeCharterRevision` / `revisionDigest` and
-  `decodePartyDescriptor` / `descriptorDigest` — the decode/digest pairs
-  over the certified internals.
+  `decodePartyDescriptor` / `descriptorDigest` expose decode and digest
+  pairs over the certified internals.
 
 ### Fixed
 
@@ -395,18 +407,18 @@ descriptor timestamp floor, and the 104-case certified corpus.
   the exact protected/payload framing); `decodePartyDescriptor` binds the
   `cap+party` typ.
 
-## [0.3.0] — 2026-09-17
+## [0.3.0] - 2026-09-17
 
 ### Added
 
 - The honest-signer refusal checks as a public surface:
   `acceptanceRefusal` / `terminationRefusal` (R1 claims-truth, R2
   no-equivocation, R3 ancestry/governing coverage) over the caller's own
-  verified view, and `checkSigningClaims` — the producer build gate's
-  claims half (the reference `decode_for_signing`), shared with the verify
-  paths. `verifyChain` facts grow the verified `acceptances`.
+  verified view. `checkSigningClaims` shares the producer build gate's
+  claims checks (the reference `decode_for_signing`) with the verify paths.
+  `verifyChain` facts grow the verified `acceptances`.
 
-## [0.2.0] — 2026-09-16
+## [0.2.0] - 2026-09-16
 
 ### Added
 
@@ -415,7 +427,9 @@ descriptor timestamp floor, and the 104-case certified corpus.
   `verifyChain`, `verifyReceipt`, `decodeArtifact`, `verifySignature`,
   plus the registry/emission/digest primitives.
 
-## [0.1.x] — 2026-09-15
+## [0.1.x] - 2026-09-15
+
+### Added
 
 - Initial public releases under the `charter-agreement-protocol` npm
   organization: corpus report machinery, canonical JSON, strict I-JSON

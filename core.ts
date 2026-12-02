@@ -14,8 +14,8 @@ export const CERTIFIED_REGISTRY_DIGEST = "sha-256:u754joyHGcLCTm1LYV2s6eHauUUdDf
 // set — is pinned in priv/release-metadata.json and enforced by the
 // release-candidate gate; corpus verification does not consume it.
 
-// The closed algorithm registry (docs/adr/algorithm-name-agility.md) — the
-// TypeScript mirror of CharterAgreementProtocol.Algorithm: one row per
+// The closed algorithm registry (docs/reference/api.md#algorithms-and-limits)
+// mirrors CharterAgreementProtocol.Algorithm with one row per
 // accepted alg name, the minimum protocol_revision it is legal at, and the
 // key algorithm it verifies with. RFC 9864's fully-specified Ed25519 names
 // exactly the EdDSA-with-Ed25519-key operation, so both rows verify Ed25519.

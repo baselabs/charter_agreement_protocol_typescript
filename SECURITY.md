@@ -1,15 +1,11 @@
 # Security policy
 
-## Supported versions
+Use this policy if you need to report a vulnerability in the TypeScript
+verifier. It explains how to report privately, what the policy covers,
+and what to include so maintainers can reproduce the issue.
 
-| Version | Security fixes |
-| --- | --- |
-| 2.x | supported |
-| Earlier releases | upgrade to 2.x |
-
-The [changelog](CHANGELOG.md) describes verification changes between releases.
-Keep the package version with stored verification results so you can check
-them again when upgrading.
+See [Security support](docs/reference/compatibility.md#security-support)
+for supported verifier versions.
 
 ## Reporting a vulnerability
 
@@ -59,8 +55,9 @@ In scope: everything shipped in the npm package
 
 Out of scope here:
 
-- What your application does with the facts. CAP verifies and never
-  authorizes; the [README](README.md) describes the `not_verified` fields.
+- Application decisions based on CAP evidence. See the
+  [verification results](docs/reference/api.md#verification-results) for
+  the verifier's `not_verified` floor.
 - Key custody and signing callbacks. Report companion signer issues to
   [charter_agreement_signer_typescript](https://github.com/baselabs/charter_agreement_signer_typescript).
 - The Elixir reference. Report its issues to
@@ -72,20 +69,8 @@ reporting form.
 
 ## Reproducing a report
 
-Use Node 24.8.0 or later. From a source checkout:
-
-```sh
-npm ci
-npm test
-npm run typecheck
-npm run typecheck:web
-npm run self-checks
-npm run build
-npm run build:site
-node cli.ts --corpus conformance
-node dist/cli.js --corpus conformance
-```
-
-For an installed package, run `cap-verifier --corpus DIRECTORY` to check a
-corpus directory. Include the command, its output and the synthetic input
-that reproduces the problem in your private report.
+Use the [corpus tutorial](docs/tutorials/verify-the-corpus.md) to check a
+corpus directory from an installed package. For a source checkout, see
+[development and qualification](https://github.com/baselabs/charter_agreement_protocol_typescript/blob/main/CONTRIBUTING.md#development-and-qualification).
+Include the command, its output, and the synthetic input that reproduces
+the problem in your private report.
