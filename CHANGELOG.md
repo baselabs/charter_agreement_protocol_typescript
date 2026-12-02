@@ -3,7 +3,7 @@
 Use this changelog to track public changes to
 `@charter-agreement-protocol/verifier` between releases.
 
-## [Unreleased]
+## [3.0.0] - 2026-12-02
 
 ### Added
 
