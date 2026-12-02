@@ -3,7 +3,7 @@
 Use this changelog to track public changes to
 `@charter-agreement-protocol/verifier` between releases.
 
-## [Unreleased]
+## [2.0.1] - 2026-12-02
 
 ### Changed
 
@@ -13,7 +13,8 @@ Use this changelog to track public changes to
 - Store one canonical case per line in generated conformance files.
   Readers also accept the compact layout in earlier releases.
 
-- Report fork evidence for receipts that name accepted revisions.
+- Report fork evidence for receipts that name accepted revisions. Clarify
+  that the outcome is the issuer's signed claim.
 
 ## [2.0.0] - 2026-11-27
 
