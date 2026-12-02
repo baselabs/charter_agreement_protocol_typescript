@@ -79,9 +79,13 @@ async function verifyReference(scratch, source) {
       typeof value === "number" && context?.source ? { numberToken: context.source } : value);
     for (const { path } of index.files) {
       const current = caseDocument(readFileSync(join(root, "conformance", path)));
-      const currentCases = new Map(current.cases.map((one) => [one.id, immutableCaseInput(one)]));
+      const currentCases = new Map(current.cases.map((one) => [one.id, one]));
       for (const one of caseDocument(read(path)).cases) {
-        assert.deepEqual(currentCases.get(one.id), immutableCaseInput(one), one.id);
+        const now = currentCases.get(one.id);
+        assert.ok(now, one.id);
+        assert.deepEqual(immutableCaseInput(now), immutableCaseInput(one), one.id);
+        // A released case may be reclassified only together with its verdict.
+        if (now.class !== one.class) assert.notDeepEqual(now.expect, one.expect, one.id);
         releasedIds.add(one.id);
       }
     }
@@ -121,7 +125,7 @@ async function verifyAgreement(scratch, source) {
   console.log("Certified Elixir and TypeScript reports match for every case");
 }
 
-function immutableCaseInput({ expect, expect_limited, ...input }) {
+function immutableCaseInput({ expect, expect_limited, class: _class, ...input }) {
   return input;
 }
 
