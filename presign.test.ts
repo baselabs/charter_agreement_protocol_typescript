@@ -1173,10 +1173,11 @@ test("receipt preparation refuses a proposed or absent revision while verificati
   const claims = { ...world.receipt, revision_number: 2, revision_digest: draftDigest };
   const { publicKey, privateKey } = world.parties[0];
   const compact = rawCompact("receipt", "k", claims, "Ed25519", privateKey);
-  for (const [chain, named] of [
+  const cases: Array<[typeof world.chain, string]> = [
     [world.chain, "absent_above_head"],
     [{ ...world.chain, revisions: [...world.chain.revisions, draftText] }, "proposed"],
-  ] as const) {
+  ];
+  for (const [chain, named] of cases) {
     const verified = api.verifyReceipt(compact, chain);
     assert.ok(verified.ok);
     assert.equal(verified.facts.named_revision, named);

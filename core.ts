@@ -3051,10 +3051,11 @@ function decodeDescriptorPublication(text: string, limits: Limits): Result<Descr
   let parsed = decodeJsonText(text, limits);
   if (!parsed.ok && parsed.code === "limit_exceeded") {
     const relaxed = decodeBoundedJsonText(text, { ...limits, max_string_bytes: Math.max(limits.max_string_bytes, limits.max_bytes) });
-    if (relaxed.ok && isRecord(relaxed.value) && relaxed.value.protocol_revision === 9 &&
-        Array.isArray(relaxed.value.descriptors) &&
-        relaxed.value.descriptors.every((entry: unknown) => typeof entry === "string" && Buffer.byteLength(entry) <= limits.max_bytes)) {
-      const { descriptors, ...members } = relaxed.value;
+    const relaxedValue: unknown = relaxed.ok ? relaxed.value : undefined;
+    if (isRecord(relaxedValue) && relaxedValue.protocol_revision === 9 &&
+        Array.isArray(relaxedValue.descriptors) &&
+        relaxedValue.descriptors.every((entry: unknown) => typeof entry === "string" && Buffer.byteLength(entry) <= limits.max_bytes)) {
+      const { descriptors: _descriptors, ...members } = relaxedValue;
       if (jsonWithinLimits(members, Buffer.from(text), limits).ok && limits.max_string_bytes >= "descriptors".length) parsed = relaxed;
     }
   }
