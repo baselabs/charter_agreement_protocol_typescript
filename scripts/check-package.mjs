@@ -27,8 +27,21 @@ try {
     assert.ok(names.has(path.split("/")[0]), `unexpected package input: ${path}`);
     assert.ok(!/(^|\/)(\.env[^/]*|node_modules|scripts|test|web)(\/|$)/.test(path), path);
   }
-  for (const path of ["dist/index.js", "dist/index.d.ts", "reference.json", "README.md", "SECURITY.md",
-    verifier ? "conformance/index.json" : "conformance/signer_cases.json"]) assert.ok(paths.includes(path), path);
+  const packageFiles = ["dist/index.js", "dist/index.d.ts", "reference.json", "README.md", "SECURITY.md"];
+  const verifierFiles = [
+    "conformance/index.json",
+    "docs/tutorials/verify-the-corpus.md",
+    "docs/topics/conformance-evidence.md",
+    "docs/topics/signer-scopes.md",
+    "docs/how-to/rotate-descriptor-keys.md",
+    "docs/how-to/upgrading.md",
+    "docs/how-to/verify-release.md",
+    "docs/reference/api.md",
+    "docs/reference/compatibility.md",
+  ];
+  for (const path of [...packageFiles, ...(verifier ? verifierFiles : ["conformance/signer_cases.json"])]) {
+    assert.ok(paths.includes(path), path);
+  }
   for (const path of paths.filter((path) => path.startsWith("dist/"))) {
     assert.match(path, verifier ? /^dist\/(index|core|cli)\.(js|d\.ts)$/ : /^dist\/(index|signer)\.(js|d\.ts)$/);
   }
