@@ -1,5 +1,6 @@
 # npm run gate runs these commands first, in this order, in npm run ci.
 gate = [
+  "python3 scripts/covering_parity.py check",
   "scripts/toolchain.sh --self-test",
   "go run github.com/rhysd/actionlint/cmd/actionlint@914e7df21a07ef503a81201c76d2b11c789d3fca",
   "npm run test:release",
@@ -10,9 +11,10 @@ gate = [
 
 setup = ["actions/checkout", "actions/setup-go", "actions/setup-node"]
 
-[[ignore_env]]
-name = "GATE_CLASS"
-reason = "Classifies the qualification job. The gate commands do not read it."
+[[ci_only]]
+job = "gate"
+step = "Install the workflow parser on hosted runners when needed"
+reason = "Installs an Ubuntu system package on a hosted runner if its system Python lacks PyYAML."
 
 [[ci_only]]
 job = "gate"
