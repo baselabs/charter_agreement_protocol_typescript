@@ -151,21 +151,6 @@ test("case files admit only the two canonical byte layouts", () => {
   }
 });
 
-test("check-corpus.mjs accepts the vendored corpus and reports its digest", async () => {
-  const { spawnSync } = await import("node:child_process");
-  const here = dirname(fileURLToPath(import.meta.url));
-  const run = spawnSync(process.execPath, [join(here, "check-corpus.mjs"), join(here, "conformance")], { encoding: "utf8" });
-  assert.equal(run.status, 0, run.stderr || run.stdout);
-  const index = JSON.parse(readFileSync(join(here, "conformance", "index.json"), "utf8"));
-  assert.deepEqual(Object.keys(index.applicability["receipt.decode"]).filter((name) => typeof index.applicability["receipt.decode"][name] === "number").sort(), ["invalid_encoding", "valid"]);
-  assert.equal(run.stdout.trim(), index.corpus_digest);
-  for (const surface of ["acceptance.verify", "termination.verify", "receipt.verify"]) {
-    for (const name of ["profile_narrow_valid", "profile_algorithm_outside", "profile_revision_outside"]) {
-      assert.ok(index.applicability[surface][name] >= 1);
-    }
-  }
-});
-
 test("package build removes stale modules from its compiled public surface", async () => {
   const { spawnSync } = await import("node:child_process");
   const scratch = mkdtempSync(join(tmpdir(), "cap-build-"));

@@ -26,6 +26,50 @@ test("verifier release binds the semantically paired source and frozen archive i
   assert.match(reference.archive_sha256, /^[a-f0-9]{64}$/);
 });
 
+test("package entry points, shipped roots and the lockfile match the verifier declaration", () => {
+  const manifest = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
+  const lock = JSON.parse(readFileSync(new URL("./package-lock.json", import.meta.url), "utf8"));
+
+  assert.equal(manifest.name, "@charter-agreement-protocol/verifier");
+  assert.equal(manifest.type, "module");
+  assert.equal(manifest.main, "./dist/index.js");
+  assert.equal(manifest.types, "./dist/index.d.ts");
+  assert.deepEqual(manifest.exports, {
+    ".": { types: manifest.types, default: manifest.main },
+    "./cli": "./dist/cli.js",
+    "./package.json": "./package.json",
+  });
+  assert.deepEqual(Object.keys(manifest.exports["."]), ["types", "default"]);
+  assert.deepEqual(manifest.bin, { "cap-verifier": manifest.exports["./cli"] });
+  assert.deepEqual([...manifest.files].sort(), [
+    "CHANGELOG.md", "IPR.md", "LICENSE", "NOTICE", "README.md", "SECURITY.md",
+    "conformance", "dist", "docs", "reference.json",
+  ]);
+  assert.equal(lock.name, manifest.name);
+  const lockedRoot = lock.packages[""];
+  for (const field of [
+    "name", "license", "engines", "dependencies", "devDependencies", "optionalDependencies",
+    "peerDependencies", "peerDependenciesMeta",
+  ]) {
+    assert.deepEqual(lockedRoot[field], manifest[field], `lockfile root ${field}`);
+  }
+  assert.deepEqual(lockedRoot.bin, { "cap-verifier": "dist/cli.js" });
+});
+
+test("check-corpus.mjs accepts the vendored corpus and reports its digest", () => {
+  const output = execFileSync(process.execPath, ["check-corpus.mjs", "conformance"], {
+    cwd: new URL("./", import.meta.url), encoding: "utf8",
+  });
+  const index = JSON.parse(readFileSync(new URL("./conformance/index.json", import.meta.url), "utf8"));
+  assert.deepEqual(Object.keys(index.applicability["receipt.decode"]).filter((name) => typeof index.applicability["receipt.decode"][name] === "number").sort(), ["invalid_encoding", "valid"]);
+  assert.equal(output.trim(), index.corpus_digest);
+  for (const surface of ["acceptance.verify", "termination.verify", "receipt.verify"]) {
+    for (const name of ["profile_narrow_valid", "profile_algorithm_outside", "profile_revision_outside"]) {
+      assert.ok(index.applicability[surface][name] >= 1);
+    }
+  }
+});
+
 test("reverse differential rejects swapped descriptor and signing witnesses", () => {
   const entries = [
     ["descriptor-publication-successor", "party_descriptor.verify"],
@@ -179,13 +223,19 @@ test("every workflow uses bash with pipefail and preserves failing command statu
   }
 });
 
-test("qualification requires workflow syntax and secret scanning", () => {
+test("qualification requires the edit gate before the product proofs", () => {
   const ci = readFileSync(new URL("./.github/workflows/ci.yml", import.meta.url), "utf8");
+  const gate = /^  gate:\n.*?(?=^  \w)/ms.exec(ci)?.[0];
+  assert.ok(gate, "qualification must declare the edit gate");
+  assert.match(gate, /^      GATE_CLASS: edit-computable$/m);
+  assert.match(gate, /^        run: go run github\.com\/rhysd\/actionlint\/cmd\/actionlint@/m);
+  assert.match(gate, /^        run: go run github\.com\/zricethezav\/gitleaks\/v8@/m);
   const needs = ci.match(/^  qualified:\n(?:^    [^\n]*\n)*?^    needs: \[([^\n]+)\]$/m);
   assert.ok(needs, "qualified must declare its dependencies");
-  const jobs = needs[1].split(", ");
-  assert.ok(jobs.includes("workflow-syntax"));
-  assert.ok(jobs.includes("secret-scan"));
+  assert.deepEqual(needs[1].split(", "), ["gate", "verify", "reference", "site"]);
+  for (const job of ["verify", "reference", "site"]) {
+    assert.match(ci, new RegExp(`^  ${job}:\\n    needs: gate$`, "m"));
+  }
 });
 
 test("CI reads exact runtime versions only through the pinned shared reader", () => {

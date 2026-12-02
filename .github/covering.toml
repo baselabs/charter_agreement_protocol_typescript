@@ -1,0 +1,40 @@
+# npm run gate runs these commands first, in this order, in npm run ci.
+gate = [
+  "scripts/toolchain.sh --self-test",
+  "go run github.com/rhysd/actionlint/cmd/actionlint@914e7df21a07ef503a81201c76d2b11c789d3fca",
+  "npm run test:release",
+  "npm ci --dry-run --ignore-scripts --no-audit",
+  "npm audit --audit-level=high",
+  "go run github.com/zricethezav/gitleaks/v8@83d9cd684c87d95d656c1458ef04895a7f1cbd8e git --config .gitleaks.toml --redact --no-banner",
+]
+
+setup = ["actions/checkout", "actions/setup-go", "actions/setup-node"]
+
+[[ignore_env]]
+name = "GATE_CLASS"
+reason = "Classifies the qualification job. The gate commands do not read it."
+
+[[ci_only]]
+job = "gate"
+step = "Read defaults and compatibility lanes"
+reason = "Writes declared runtime versions to the runner's step outputs."
+
+[[ci_only]]
+job = "gate"
+step = "Compose the qualification matrix"
+reason = "Writes the hosted Node matrix from the runner's step outputs."
+
+[[ci_only]]
+job = "gate"
+step = "Refuse Go runtime drift"
+reason = "Compares the installed Go with the version passed from the runner's step outputs."
+
+[[ci_only]]
+job = "gate"
+step = "Refuse Node runtime drift"
+reason = "Compares the installed Node with the version passed from the runner's step outputs."
+
+[[ci_only]]
+job = "gate"
+step = "Pin npm for lockfile checks"
+reason = "Installs the qualification version of npm on the hosted runner. Covering uses that version already on PATH."

@@ -36,7 +36,9 @@
     "build": "node --input-type=module -e \"import { rmSync } from 'node:fs'; rmSync('dist', { recursive: true, force: true });\" && tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "self-checks": "node --experimental-strip-types --no-warnings self-checks.ts",
-    "test": "npm run build && node --test --experimental-strip-types --no-warnings verifier.test.ts api.test.ts parity.test.ts presign.test.ts signing-corpus.test.ts workshop.test.ts ed25519.test.ts boundary.test.ts cost.test.ts release.test.mjs",
+    "test": "npm run test:release && npm run test:verifier",
+    "test:release": "node --test --experimental-strip-types --no-warnings release.test.mjs",
+    "test:verifier": "npm run build && node --test --experimental-strip-types --no-warnings verifier.test.ts api.test.ts parity.test.ts presign.test.ts signing-corpus.test.ts workshop.test.ts ed25519.test.ts boundary.test.ts cost.test.ts",
     "conformance": "node --experimental-strip-types --no-warnings cli.ts",
     "check:ed25519": "node --experimental-strip-types --no-warnings check-ed25519.ts",
     "bench:ed25519": "node --experimental-strip-types --no-warnings bench-ed25519.ts",
@@ -46,7 +48,9 @@
     "check:reference": "node --experimental-strip-types --no-warnings scripts/check-reference.mjs",
     "check:reverse-differential": "node --experimental-strip-types --no-warnings scripts/check-reference.mjs --reverse-differential",
     "check:package": "node scripts/check-package.mjs",
-    "check": "npm run typecheck && npm run typecheck:web && npm run test && npm run self-checks && npm run build:site && npm run check:reference && npm run check:package"
+    "check": "npm run typecheck && npm run typecheck:web && npm run test && npm run self-checks && npm run build:site && npm run check:reference && npm run check:package",
+    "gate": "scripts/toolchain.sh --self-test && go run github.com/rhysd/actionlint/cmd/actionlint@914e7df21a07ef503a81201c76d2b11c789d3fca && npm run test:release && npm ci --dry-run --ignore-scripts --no-audit && npm audit --audit-level=high && go run github.com/zricethezav/gitleaks/v8@83d9cd684c87d95d656c1458ef04895a7f1cbd8e git --config .gitleaks.toml --redact --no-banner",
+    "ci": "npm run gate && npm run build && node --test --experimental-strip-types --no-warnings verifier.test.ts"
   },
   "devDependencies": {
     "@charter-agreement-protocol/signer": "^0.3.0",
