@@ -20,10 +20,8 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       GATE_CLASS: edit-computable
-    # Cold proxy: reader 13s and workflow syntax 27s (46946382200), history 134s
-    # (46726558665), and up to 59s for the moved verify checks (46948489775).
-    # Double the 233s proxy and round up until this merged job has its own green run.
-    timeout-minutes: 8
+    # Run 46972610694: slowest green 1m48s, no cache; 5-minute floor.
+    timeout-minutes: 5
     outputs:
       node_matrix: ${{ steps.matrix.outputs.node_matrix }}
     steps:
