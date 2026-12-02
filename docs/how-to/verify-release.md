@@ -17,14 +17,16 @@ tarball's base64-encoded SHA-512 with the value after `sha512-` in npm's
 
 npm provenance identifies the default-branch workflow revision. The release
 source attestation binds the qualified `release_commit` to the tarball's
-digest. Compare that commit with the release tag.
+digest. Compare that commit with the tag from the GitHub release. New
+releases use `baselabs_charter_agreement_protocol_verifier-v<version>`.
+Releases through 2.0.1 use `v<version>`.
 
-Replace `<version>` with the release version. Download the bundle before
-verifying it because GitHub's attestation API cannot filter on custom
-predicate types.
+Replace `<release-tag>` and `<version>` with the release tag and version.
+Download the bundle before verifying it because GitHub's attestation API
+cannot filter on custom predicate types.
 
 ```sh
-published_commit=$(gh api "repos/baselabs/charter_agreement_protocol_typescript/commits/v<version>" -q .sha)
+published_commit=$(gh api "repos/baselabs/charter_agreement_protocol_typescript/commits/<release-tag>" -q .sha)
 archive="charter-agreement-protocol-verifier-<version>.tgz"
 digest=$(sha256sum < "$archive")
 gh attestation download "$archive" --repo baselabs/charter_agreement_protocol_typescript &&

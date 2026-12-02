@@ -67,13 +67,14 @@ evidence for an admission change.
    `package-lock.json` versions. Stamp the [changelog](CHANGELOG.md) for
    the target version and update the site version badge. Submit the whole
    commit through maintainer qualification. The release operator creates
-   the version tag after verification.
+   the [scoped release tag](docs/how-to/verify-release.md#release-source-attestation)
+   after verification.
 2. Give the release operator the repository, full commit SHA, version,
    release contents, and successful `qualified` run. The operator obtains
    owner approval and dispatches [the npm publish workflow](.github/workflows/publish.yml)
    from the default branch with that SHA as `release_commit`.
 3. The workflow checks default-branch history, the successful qualification,
-   and the absence of a version tag before checkout. It builds the package
+   and the absence of the release tag before checkout. It builds the package
    from the qualified commit and uses the registry script from the workflow
    revision. It refuses unknown package names, deprecated or unpublished
    versions, and served bytes that differ from the inspected archive. First

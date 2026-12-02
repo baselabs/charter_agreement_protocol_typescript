@@ -447,7 +447,17 @@ test("qualification guards the release checkout and workflow-owned scripts", () 
   assert.ok(guard.includes('.conclusion == "success"'));
   assert.ok(guard.includes("| .head_sha"));
   assert.ok(guard.includes("GH_TOKEN: ${{ github.token }}"));
-  const checks = ["refs/heads/$DEFAULT_BRANCH", "^[0-9a-f]{40}$", "/compare/", "check-runs?check_name=qualified", "/contents/package.json?ref=$RELEASE_COMMIT", "matching-refs/tags/"];
+  const checks = [
+    "refs/heads/$DEFAULT_BRANCH",
+    "^[0-9a-f]{40}$",
+    "/compare/",
+    "check-runs?check_name=qualified",
+    "/contents/package.json?ref=$RELEASE_COMMIT",
+    'tag_stem="${name#@}"',
+    'tag="baselabs_${tag_stem//[^a-z0-9_]/_}-v$version"',
+    "matching-refs/tags/$tag",
+    'grep -Fx "refs/tags/$tag" <<< "$tags"',
+  ];
   let previous = -1;
   for (const marker of checks) {
     const position = guard.indexOf(marker);
