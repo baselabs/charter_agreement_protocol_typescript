@@ -16,6 +16,9 @@ uses the development version and the [supported floor](docs/reference/compatibil
 Both lanes use the pinned Bun version. The reference job installs the
 pinned Erlang and Elixir versions. CI checks each runtime after installing it.
 
+`npm run gate` and `npm run ci` require `python3` (Python 3.11 or newer)
+with PyYAML installed.
+
 The project groups its strict library and browser typechecks, test suites,
 self-checks, site build, corpus reference check, and package inspection in
 these commands for the qualification environment:
